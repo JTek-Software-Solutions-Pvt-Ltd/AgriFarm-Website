@@ -349,7 +349,7 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-200/90">
-                  Kisan Dost Daily Briefing
+                  SiraHub Daily Briefing
                 </p>
                 <h2
                   id="kd-welcome-title"

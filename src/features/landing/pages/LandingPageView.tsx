@@ -283,7 +283,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] space-y-4">
             <div className="flex items-center gap-1 text-amber-500 text-sm">★★★★★</div>
             <p className="text-xs text-slate-700 italic leading-relaxed">
-              "During the last cyclone warning, the KissanDost checklist helped us dig runoff trenches in Plot A 12 hours before heavy rains. We saved 4.5 acres of Basmati from waterlogged lodging."
+              "During the last cyclone warning, the SiraHub checklist helped us dig runoff trenches in Plot A 12 hours before heavy rains. We saved 4.5 acres of Basmati from waterlogged lodging."
             </p>
             <div className="pt-2 border-t border-slate-100 flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-emerald-100 text-[#113E2E] font-bold flex items-center justify-center text-xs">KR</div>

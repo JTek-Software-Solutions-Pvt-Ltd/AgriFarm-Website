@@ -55,7 +55,7 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
     const newTask: CalendarTask = {
       id: `task-custom-${Date.now()}`,
       title: title.trim(),
-      description: description.trim() || 'Custom farm operation recorded in KissanDost.',
+      description: description.trim() || 'Custom farm operation recorded in SiraHub.',
       category,
       categoryLabel:
         category === 'fertilizer'

@@ -5,7 +5,7 @@
 
 export const en = {
   common: {
-    appName: 'KissanDost',
+    appName: 'SiraHub',
     tagline: 'Your Farm Companion',
     searchPlaceholder: 'Search crops, diseases, mandi prices...',
     save: 'Save',
@@ -197,7 +197,7 @@ export const en = {
   },
   landing: {
     heroTitle: 'Smarter Farming for a Brighter Tomorrow',
-    heroSub: 'KissanDost is your all-in-one AI farming companion, helping you grow better, reduce risks and increase profits — with personalized guidance, real-time insights and trusted market information.',
+    heroSub: 'SiraHub is your all-in-one AI farming companion, helping you grow better, reduce risks and increase profits — with personalized guidance, real-time insights and trusted market information.',
     launchWorkspace: 'Launch Workspace',
     askDostAiDemo: 'Ask Dost AI Demo',
     trustedBy: 'Trusted by 50,000+ farmers across India',
@@ -207,7 +207,7 @@ export const en = {
     testimonialsTitle: 'Voices from the Field',
     ctaHeading: 'Ready to Protect Your Crops & Boost Yields?',
     ctaSub: 'Experience our comprehensive agricultural workspace today. Access all tools for free.',
-    enterWorkspace: 'Enter KissanDost Farm Workspace',
+    enterWorkspace: 'Enter SiraHub Farm Workspace',
   },
   modals: {
     dostAiTitle: 'Dost AI Farm Assistant',
@@ -222,7 +222,7 @@ export const en = {
   auth: {
     signIn: 'Sign In',
     signOut: 'Sign Out',
-    loginTitle: 'Sign in to KissanDost',
+    loginTitle: 'Sign in to SiraHub',
     loginSubtitle: 'Enter your mobile number to sign in with OTP or register a new farmer account',
     registerTitle: 'Create Farmer Account',
     registerSubtitle: 'Complete your farm profile to receive your verification OTP',

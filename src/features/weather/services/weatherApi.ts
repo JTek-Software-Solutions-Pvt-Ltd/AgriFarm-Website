@@ -634,7 +634,7 @@ export async function fetchWeatherAdvisoryApi(
       throw err;
     }
     throw new Error(
-      'Unable to reach the AI Weather Advisory endpoint (http://20.12.240.74/ai/api/v1/weather/advisory).'
+      'Unable to reach the AI Weather Advisory endpoint (https://apim-kisandost-dev.azure-api.net/ai/api/v1/weather/advisory).'
     );
   }
 
