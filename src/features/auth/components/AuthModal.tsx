@@ -6,7 +6,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
-  Phone,
   ShieldCheck,
   UserPlus,
   ArrowRight,
@@ -44,6 +43,7 @@ import { setWeatherLocation } from '../../weather/store/weatherSlice';
 import { formatCoords, formatLocationLabel } from '../../weather/services/weatherApi';
 import { RegisterRequestPayload } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
+import LogoImage from '../../../assets/AppAssets/SiraHub.png';
 
 interface MobileStepProps {
   initialPhone: string;
@@ -1354,8 +1354,14 @@ export const AuthModal: React.FC = memo(() => {
         {/* Top Header */}
         <div className="bg-[#113E2E] text-white px-6 py-5 flex items-start justify-between gap-4 shrink-0">
           <div key={`header-${authStep}`} className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
-              {authStep === 'mobile' && <Phone className="w-5 h-5 text-[#E5B54F]" />}
+            <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 overflow-hidden">
+              {authStep === 'mobile' && (
+                <img
+                  src={LogoImage}
+                  alt="SiraHub"
+                  className="w-full h-full object-cover scale-[1.04]"
+                />
+              )}
               {authStep === 'register' && <UserPlus className="w-5 h-5 text-[#E5B54F]" />}
               {authStep === 'otp' && <ShieldCheck className="w-5 h-5 text-[#E5B54F]" />}
             </div>

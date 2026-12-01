@@ -10,7 +10,6 @@ import {
   Bot,
   CloudSun,
   MapPin,
-  Sparkles,
   Sprout,
   Square,
   Volume2,
@@ -27,6 +26,7 @@ import {
   getWelcomeSeenDate,
   markWelcomeSeenToday,
 } from '../services/welcomeApi';
+import LogoImage from '../../../assets/AppAssets/SiraHub.png';
 
 interface WelcomePopupModalProps {
   onOpenAiChat?: (sessionId?: string | null, welcomeMessage?: string | null) => void;
@@ -344,8 +344,12 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
         <div className="bg-gradient-to-r from-[#113E2E] via-[#17503c] to-[#1d634a] px-6 py-5 text-white relative">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-[#E5B54F]/20 border border-[#E5B54F]/50 flex items-center justify-center shrink-0 text-[#E5B54F]">
-                <Sparkles className="w-5 h-5" />
+              <div className="w-11 h-11 rounded-2xl border border-white/25 flex items-center justify-center shrink-0 overflow-hidden shadow-xs">
+                <img
+                  src={LogoImage}
+                  alt="SiraHub"
+                  className="w-full h-full object-cover scale-[1.04]"
+                />
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-200/90">

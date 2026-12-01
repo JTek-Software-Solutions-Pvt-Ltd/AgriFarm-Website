@@ -7,6 +7,7 @@ import React, { memo, useState } from 'react';
 import { ActiveTab, Language } from '../types';
 import { useTranslation } from '../i18n';
 import UserIcon from '../assets/account.png';
+import LogoImage from '../../assets/AppAssets/SiraHub.png';
 import { useAppDispatch, useAppSelector } from '../../app/store/hooks';
 import {
   logout,
@@ -29,7 +30,6 @@ import {
   LogIn,
   LogOut,
   MapPin,
-  Sprout,
   UserCog,
 } from 'lucide-react';
 
@@ -75,10 +75,14 @@ export const Header: React.FC<HeaderProps> = memo(({
             <button
               type="button"
               onClick={() => setActiveTab('overview')}
-              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-[#113e2e] flex items-center justify-center text-white shadow-sm transition-transform hover:scale-105 cursor-pointer shrink-0 overflow-hidden"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#16c216] flex items-center justify-center shadow-sm transition-transform hover:scale-105 cursor-pointer shrink-0 overflow-hidden border border-[#129b12]/25"
               aria-label={t('common.appName')}
             >
-              <Sprout className="w-4 h-4 sm:w-5 sm:h-5 text-[#e5b54f]" />
+              <img
+                src={LogoImage}
+                alt={t('common.appName')}
+                className="w-full h-full object-cover scale-[1.04]"
+              />
             </button>
             <div className="min-w-0 flex-1">
               <button
