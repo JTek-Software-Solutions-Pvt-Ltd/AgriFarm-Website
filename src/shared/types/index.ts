@@ -164,8 +164,9 @@ export interface RegisterRequestPayload {
 }
 
 export interface UpdateProfileRequestPayload {
+  userId?: string | number;
   full_name: string;
-  photo_url: string | null;
+  photo_url?: string | null;
   email: string | null;
   mobile: string;
   crop_id: number;

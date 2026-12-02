@@ -210,7 +210,7 @@ export const en = {
     enterWorkspace: 'Enter SiraHub Farm Workspace',
   },
   modals: {
-    dostAiTitle: 'Dost AI Farm Assistant',
+    dostAiTitle: 'SiraHub AI Assistant',
     dostAiStatus: 'Online • Real-time Agronomic AI',
     dostAiPlaceholder: 'Ask in Telugu, Hindi or English (e.g. When to harvest Basmati?)...',
     quickQuestions: 'Quick Questions',

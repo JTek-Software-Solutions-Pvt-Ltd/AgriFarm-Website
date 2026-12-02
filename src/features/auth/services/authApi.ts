@@ -245,6 +245,39 @@ export function resolveNumericUserId(
   return null;
 }
 
+const pendingPhotoBlobs = new Map<string, Blob>();
+let pendingPhotoSeq = 0;
+
+export function registerPendingPhotoBlob(blob: Blob): string {
+  pendingPhotoSeq += 1;
+  const key = `profile-photo-${Date.now()}-${pendingPhotoSeq}`;
+  pendingPhotoBlobs.set(key, blob);
+  return key;
+}
+
+export function consumePendingPhotoBlob(key?: string | null): Blob | null {
+  if (!key) return null;
+  const blob = pendingPhotoBlobs.get(key) ?? null;
+  pendingPhotoBlobs.delete(key);
+  return blob;
+}
+
+export function releasePendingPhotoBlob(key?: string | null): void {
+  if (!key) return;
+  pendingPhotoBlobs.delete(key);
+}
+
+export function resolveProfilePhotoUrl(rawUrl?: unknown): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('blob:')) return '';
+  if (/^(https?:\/\/|data:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${AUTH_API_BASE_URL}${normalizedPath}`;
+}
+
 /**
  * Normalizes backend user objects (register / verify-otp / profile / JWT claims) into UI UserProfile.
  */
@@ -318,13 +351,9 @@ export function mapApiUserToProfile(
   const rawIdStr = String(rawIdCandidate);
 
   const avatarCandidate =
-    typeof apiObj.photo_url === 'string' && apiObj.photo_url.trim()
-      ? apiObj.photo_url.trim()
-      : typeof apiObj.photoUrl === 'string' && apiObj.photoUrl.trim()
-        ? apiObj.photoUrl.trim()
-        : typeof apiObj.avatar === 'string' && apiObj.avatar.trim()
-          ? apiObj.avatar.trim()
-          : '';
+    resolveProfilePhotoUrl(apiObj.photo_url) ||
+    resolveProfilePhotoUrl(apiObj.photoUrl) ||
+    resolveProfilePhotoUrl(apiObj.avatar);
 
   const imdDistrictIdRaw = apiObj.imd_district_id ?? apiObj.imdDistrictId;
   const imdDistrictId =

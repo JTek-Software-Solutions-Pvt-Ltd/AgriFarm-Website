@@ -134,6 +134,11 @@ export function getStoredUser(): UserProfile | null {
       station = `Ag-Weather Station • ${actualPlace}`;
     }
 
+    const sanitizedAvatar =
+      typeof parsed.avatar === 'string' && !parsed.avatar.trim().startsWith('blob:')
+        ? parsed.avatar.trim()
+        : '';
+
     return {
       ...parsed,
       ...(rawId ? { rawId } : {}),
@@ -144,6 +149,7 @@ export function getStoredUser(): UserProfile | null {
       ...(primaryCrop ? { primaryCrop } : {}),
       ...(Number.isFinite(parsedLat) ? { latitude: parsedLat } : {}),
       ...(Number.isFinite(parsedLng) ? { longitude: parsedLng } : {}),
+      avatar: sanitizedAvatar,
       station,
     };
   } catch {
@@ -153,8 +159,10 @@ export function getStoredUser(): UserProfile | null {
 
 export function saveAuthStorage(token: string, user: UserProfile): void {
   try {
+    const safeUser: UserProfile =
+      user.avatar && user.avatar.startsWith('blob:') ? { ...user, avatar: '' } : user;
     localStorage.setItem(JWT_STORAGE_KEY, token);
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(safeUser));
   } catch {
     // Ignore storage quota / sandbox restrictions
   }

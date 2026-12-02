@@ -40,6 +40,7 @@ import {
   findCountryByName,
   isValidE164Mobile,
   normalizeFullPhone,
+  registerPendingPhotoBlob,
 } from '../services/authApi';
 import {
   fetchWeatherBundle,
@@ -97,13 +98,28 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   const [form, setForm] = useState<ProfileFormState | null>(() =>
     user ? buildInitialFormState(user) : null
   );
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [syncWeatherOnSave, setSyncWeatherOnSave] = useState(true);
   const [locatingGps, setLocatingGps] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarObjectUrlRef = useRef<string | null>(null);
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
   const isDirtyRef = useRef(false);
+
+  const revokeAvatarObjectUrl = useCallback(() => {
+    if (avatarObjectUrlRef.current) {
+      URL.revokeObjectURL(avatarObjectUrlRef.current);
+      avatarObjectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeAvatarObjectUrl();
+    };
+  }, [revokeAvatarObjectUrl]);
 
   useEffect(() => {
     if (!cropsLoaded && !cropsLoading && !cropsError) {
@@ -120,16 +136,20 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   useEffect(() => {
     if (!user) {
       prevUserIdRef.current = null;
+      revokeAvatarObjectUrl();
+      setAvatarFile(null);
       setForm(null);
       return;
     }
     const switchedUser = prevUserIdRef.current !== user.id;
     prevUserIdRef.current = user.id;
     if (switchedUser || !isDirtyRef.current) {
+      revokeAvatarObjectUrl();
+      setAvatarFile(null);
       setForm(buildInitialFormState(user));
       setErrorMsg(null);
     }
-  }, [user]);
+  }, [user, revokeAvatarObjectUrl]);
 
   const cropOptions = useMemo(() => {
     const base = crops.length > 0 ? crops : REGISTRATION_CROP_OPTIONS;
@@ -150,6 +170,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
 
   const isDirty = useMemo(() => {
     if (!user || !form) return false;
+    if (avatarFile !== null) return true;
     const base = buildInitialFormState(user);
     return (
       form.name !== base.name ||
@@ -165,7 +186,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       form.latitude !== base.latitude ||
       form.longitude !== base.longitude
     );
-  }, [form, user]);
+  }, [avatarFile, form, user]);
 
   isDirtyRef.current = isDirty;
 
@@ -178,28 +199,37 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
     []
   );
 
-  const handleAvatarUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setErrorMsg('Please choose a valid image file (PNG, JPG, or WebP).');
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      setErrorMsg('Profile image must be under 2 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setForm((prev) => (prev ? { ...prev, avatar: reader.result as string } : prev));
-        setErrorMsg(null);
-        setSuccessMsg(null);
+  const handleAvatarUpload = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        setErrorMsg('Please choose a valid image file (PNG, JPG, or WebP).');
+        e.target.value = '';
+        return;
       }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  }, []);
+      if (file.size > 5 * 1024 * 1024) {
+        setErrorMsg('Profile image must be under 5 MB.');
+        e.target.value = '';
+        return;
+      }
+      revokeAvatarObjectUrl();
+      const previewUrl = URL.createObjectURL(file);
+      avatarObjectUrlRef.current = previewUrl;
+      setAvatarFile(file);
+      setForm((prev) => (prev ? { ...prev, avatar: previewUrl } : prev));
+      setErrorMsg(null);
+      setSuccessMsg(null);
+      e.target.value = '';
+    },
+    [revokeAvatarObjectUrl]
+  );
+
+  const handleRemoveAvatar = useCallback(() => {
+    revokeAvatarObjectUrl();
+    setAvatarFile(null);
+    updateField('avatar', '');
+  }, [revokeAvatarObjectUrl, updateField]);
 
   const handleCaptureGps = useCallback(async () => {
     if (locatingGps) return;
@@ -268,10 +298,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
 
   const handleDiscard = useCallback(() => {
     if (!user) return;
+    revokeAvatarObjectUrl();
+    setAvatarFile(null);
     setForm(buildInitialFormState(user));
     setErrorMsg(null);
     setSuccessMsg(null);
-  }, [user]);
+  }, [revokeAvatarObjectUrl, user]);
 
   const handleSave = useCallback(
     async (e: React.FormEvent) => {
@@ -324,9 +356,18 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         typeof form.longitude === 'number' &&
         Number.isFinite(form.longitude);
 
+      const persistedAvatar =
+        user.avatar && !user.avatar.startsWith('blob:') ? user.avatar.trim() : '';
+      const removePhoto = !avatarFile && !form.avatar.trim() && Boolean(persistedAvatar);
+      const photoUploadKey = avatarFile ? registerPendingPhotoBlob(avatarFile) : null;
+
+      const resolvedPayloadUserId =
+        (user.rawId || user.id.replace(/^farmer-/, '')).trim() || undefined;
+
       const apiPayload: UpdateProfileRequestPayload = {
+        ...(resolvedPayloadUserId ? { userId: resolvedPayloadUserId } : {}),
         full_name: trimmedName,
-        photo_url: form.avatar.trim() || null,
+        photo_url: !avatarFile && !removePhoto && persistedAvatar ? persistedAvatar : null,
         email: trimmedEmail || null,
         mobile: normalizedMobile,
         crop_id: Number(form.cropId) || 1,
@@ -346,12 +387,16 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         const result = await dispatch(
           saveUserProfile({
             apiPayload,
+            photoUploadKey,
+            removePhoto,
             localOverrides: {
               primaryCrop: selectedCropName,
             },
           })
         ).unwrap();
 
+        revokeAvatarObjectUrl();
+        setAvatarFile(null);
         isDirtyRef.current = false;
         setForm(buildInitialFormState(result.user));
         setSuccessMsg(result.message || t('profile.savedSuccess'));
@@ -439,7 +484,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         );
       }
     },
-    [cropOptions, dispatch, form, profileUpdating, syncWeatherOnSave, t, user]
+    [avatarFile, cropOptions, dispatch, form, profileUpdating, revokeAvatarObjectUrl, syncWeatherOnSave, t, user]
   );
 
   if (!isAuthenticated || !user || !form) {
@@ -579,7 +624,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               {form.avatar && (
                 <button
                   type="button"
-                  onClick={() => updateField('avatar', '')}
+                  onClick={handleRemoveAvatar}
                   aria-label="Remove custom photo"
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-600 transition cursor-pointer"
                 >

@@ -40,6 +40,9 @@ export const DEFAULT_API_HEADERS: HeadersInit = {
 
 export const WELCOME_API_PATH = '/ai/api/v1/welcome';
 export const CHAT_API_PATH = '/ai/api/v1/chat';
+export const CHAT_HISTORY_API_PATH = '/ai/api/v1/chat/history';
+export const CHAT_HISTORY_DETAIL_PATH = (sessionId: string) =>
+  `/ai/api/v1/chat/history/${encodeURIComponent(sessionId)}`;
 export const VOICE_WS_PATH = '/ai/api/v1/voice/ws';
 export const VOICE_WS_BACKEND_URL = `wss://apim-kisandost-dev.azure-api.net${VOICE_WS_PATH}`;
 
