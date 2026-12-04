@@ -118,6 +118,8 @@ export function getStoredUser(): UserProfile | null {
     const parsedLng = Number(parsed.longitude);
     const cropIdRaw = parsed.cropId ?? parsed.crop_id;
     const parsedCropId = Number(cropIdRaw);
+    const parsedStateId = Number(parsed.stateId ?? parsed.state_id);
+    const parsedDistrictId = Number(parsed.districtId ?? parsed.district_id);
     const primaryCrop =
       parsed.primaryCrop ||
       (typeof parsed.primary_crop === 'string' && parsed.primary_crop.trim()
@@ -146,6 +148,10 @@ export function getStoredUser(): UserProfile | null {
       ...(cityForecastStationCode ? { cityForecastStationCode } : {}),
       ...(imdStationId ? { imdStationId } : {}),
       ...(Number.isFinite(parsedCropId) && parsedCropId > 0 ? { cropId: parsedCropId } : {}),
+      ...(Number.isFinite(parsedStateId) && parsedStateId > 0 ? { stateId: parsedStateId } : {}),
+      ...(Number.isFinite(parsedDistrictId) && parsedDistrictId > 0
+        ? { districtId: parsedDistrictId }
+        : {}),
       ...(primaryCrop ? { primaryCrop } : {}),
       ...(Number.isFinite(parsedLat) ? { latitude: parsedLat } : {}),
       ...(Number.isFinite(parsedLng) ? { longitude: parsedLng } : {}),

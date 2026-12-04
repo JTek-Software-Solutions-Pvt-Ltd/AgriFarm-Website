@@ -3,19 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  createAsyncThunk,
-  createSelector,
-  createSlice,
-  PayloadAction,
-} from "@reduxjs/toolkit";
+import { createAsyncThunk, createSelector, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import {
   CropOptionItem,
   RegisterRequestPayload,
   UpdateProfileRequestPayload,
   UserProfile,
   WeatherLocation,
-} from "../../../shared/types";
+} from '../../../shared/types';
 import {
   AUTH_API_BASE_URL,
   AUTH_ENDPOINTS,
@@ -31,7 +26,7 @@ import {
   normalizeFullPhone,
   releasePendingPhotoBlob,
   resolveNumericUserId,
-} from "../services/authApi";
+} from '../services/authApi';
 import {
   clearAuthStorage,
   decodeJwtPayload,
@@ -39,10 +34,10 @@ import {
   getStoredJwt,
   getStoredUser,
   saveAuthStorage,
-} from "../utils/jwt";
+} from '../utils/jwt';
 
-export type AuthStep = "mobile" | "register" | "otp";
-export type OtpOrigin = "login" | "register";
+export type AuthStep = 'mobile' | 'register' | 'otp';
+export type OtpOrigin = 'login' | 'register';
 
 export interface AuthState {
   user: UserProfile | null;
@@ -88,9 +83,9 @@ const initialState: AuthState = {
   token: initialUser ? initialToken : null,
   isAuthenticated: Boolean(initialToken && initialUser),
   isAuthModalOpen: false,
-  authStep: "mobile",
-  otpOrigin: "login",
-  pendingPhone: "",
+  authStep: 'mobile',
+  otpOrigin: 'login',
+  pendingPhone: '',
   pendingCountryIso: DEFAULT_COUNTRY_ISO,
   pendingRegisterData: null,
   sendingOtp: false,
@@ -114,8 +109,8 @@ const initialState: AuthState = {
 };
 
 function formatNetworkError(err: unknown, fallback: string): string {
-  if (err instanceof DOMException && err.name === "AbortError") {
-    return "Request cancelled.";
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return 'Request cancelled.';
   }
   if (err instanceof TypeError) {
     return `Unable to reach auth server (${AUTH_API_BASE_URL}). Verify the API server is running and CORS is enabled.`;
@@ -125,14 +120,14 @@ function formatNetworkError(err: unknown, fallback: string): string {
 
 type SendOtpResult =
   | {
-      outcome: "otp_sent";
+      outcome: 'otp_sent';
       mobile: string;
       countryIso: string;
       message: string;
       reusedRecentOtp: boolean;
     }
   | {
-      outcome: "needs_registration";
+      outcome: 'needs_registration';
       mobile: string;
       countryIso: string;
       message: string;
@@ -148,14 +143,11 @@ export const sendOtp = createAsyncThunk<
   { mobile: string; countryIso?: string; force?: boolean },
   { state: { auth: AuthState }; rejectValue: string }
 >(
-  "auth/sendOtp",
-  async (
-    { mobile, countryIso, force },
-    { getState, rejectWithValue, signal },
-  ) => {
+  'auth/sendOtp',
+  async ({ mobile, countryIso, force }, { getState, rejectWithValue, signal }) => {
     const iso =
       countryIso ||
-      (mobile.trim().startsWith("+")
+      (mobile.trim().startsWith('+')
         ? findCountryByDialCode(mobile, getState().auth.pendingCountryIso).iso
         : getState().auth.pendingCountryIso || DEFAULT_COUNTRY_ISO);
     const fullPhone = normalizeFullPhone(mobile, iso);
@@ -168,31 +160,27 @@ export const sendOtp = createAsyncThunk<
       Date.now() - lastOtpSentAt < OTP_RESEND_COOLDOWN_MS
     ) {
       return {
-        outcome: "otp_sent",
+        outcome: 'otp_sent',
         mobile: fullPhone,
         countryIso: iso,
-        message:
-          "A verification code was recently sent to this number. Enter it below.",
+        message: 'A verification code was recently sent to this number. Enter it below.',
         reusedRecentOtp: true,
       };
     }
 
     try {
-      const response = await fetch(
-        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.SEND_OTP}`,
-        {
-          method: "POST",
-          headers: AUTH_REQUEST_HEADERS,
-          body: JSON.stringify({ mobile: fullPhone }),
-          signal,
-        },
-      );
+      const response = await fetch(`${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.SEND_OTP}`, {
+        method: 'POST',
+        headers: AUTH_REQUEST_HEADERS,
+        body: JSON.stringify({ mobile: fullPhone }),
+        signal,
+      });
 
       const data = await response.json().catch(() => ({}));
-      const serverMsg = typeof data?.message === "string" ? data.message : "";
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
       const statusCode = data?.statusCode ?? response.status;
       const responseMobile =
-        typeof data?.data?.mobile === "string"
+        typeof data?.data?.mobile === 'string'
           ? normalizeFullPhone(data.data.mobile, iso)
           : fullPhone;
 
@@ -200,52 +188,47 @@ export const sendOtp = createAsyncThunk<
       if (
         statusCode === 404 ||
         statusCode === 403 ||
-        /not registered|register first|not verified|complete registration/i.test(
-          serverMsg,
-        )
+        /not registered|register first|not verified|complete registration/i.test(serverMsg)
       ) {
         return {
-          outcome: "needs_registration",
+          outcome: 'needs_registration',
           mobile: responseMobile,
           countryIso: iso,
           message:
             serverMsg ||
-            "Mobile number is not registered yet. Please complete registration below.",
+            'Mobile number is not registered yet. Please complete registration below.',
         };
       }
 
       if (!response.ok || data?.success === false) {
-        return rejectWithValue(
-          serverMsg || "Failed to send OTP. Please verify your number.",
-        );
+        return rejectWithValue(serverMsg || 'Failed to send OTP. Please verify your number.');
       }
 
       return {
-        outcome: "otp_sent",
+        outcome: 'otp_sent',
         mobile: responseMobile,
         countryIso: iso,
-        message: serverMsg || "Verification OTP sent to your mobile number.",
+        message: serverMsg || 'Verification OTP sent to your mobile number.',
         reusedRecentOtp: false,
       };
     } catch (err) {
-      return rejectWithValue(formatNetworkError(err, "Unable to send OTP."));
+      return rejectWithValue(formatNetworkError(err, 'Unable to send OTP.'));
     }
   },
   {
     condition: ({ mobile, countryIso, force }, { getState }) => {
       const { auth } = getState();
-      if (auth.sendingOtp || auth.registering || auth.verifyingOtp)
-        return false;
+      if (auth.sendingOtp || auth.registering || auth.verifyingOtp) return false;
       const iso =
         countryIso ||
-        (mobile.trim().startsWith("+")
+        (mobile.trim().startsWith('+')
           ? findCountryByDialCode(mobile, auth.pendingCountryIso).iso
           : auth.pendingCountryIso || DEFAULT_COUNTRY_ISO);
       const fullPhone = normalizeFullPhone(mobile, iso);
       if (!isValidE164Mobile(fullPhone)) return false;
       if (
         !force &&
-        auth.authStep === "otp" &&
+        auth.authStep === 'otp' &&
         auth.lastOtpMobile === fullPhone &&
         Date.now() - auth.lastOtpSentAt < OTP_RESEND_COOLDOWN_MS
       ) {
@@ -253,25 +236,25 @@ export const sendOtp = createAsyncThunk<
       }
       return true;
     },
-  },
+  }
 );
 
 type RegisterResult =
   | {
-      outcome: "otp_required";
+      outcome: 'otp_required';
       mobile: string;
       countryIso: string;
       registerData: RegisterRequestPayload;
       message: string;
     }
   | {
-      outcome: "already_registered";
+      outcome: 'already_registered';
       mobile: string;
       countryIso: string;
       message: string;
     }
   | {
-      outcome: "authenticated";
+      outcome: 'authenticated';
       token: string;
       user: UserProfile;
     };
@@ -284,23 +267,20 @@ export const fetchCropList = createAsyncThunk<
   { force?: boolean } | void,
   { state: { auth: AuthState }; rejectValue: string }
 >(
-  "auth/fetchCropList",
+  'auth/fetchCropList',
   async (_arg, { rejectWithValue, signal }) => {
     try {
-      const response = await fetch(
-        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.CROP_LIST}`,
-        {
-          method: "GET",
-          headers: { accept: "*/*" },
-          signal,
-        },
-      );
+      const response = await fetch(`${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.CROP_LIST}`, {
+        method: 'GET',
+        headers: { accept: '*/*' },
+        signal,
+      });
 
       const data = await response.json().catch(() => ({}));
-      const serverMsg = typeof data?.message === "string" ? data.message : "";
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
 
       if (!response.ok || data?.success === false) {
-        return rejectWithValue(serverMsg || "Failed to load crop list.");
+        return rejectWithValue(serverMsg || 'Failed to load crop list.');
       }
 
       const rawList = Array.isArray(data?.data) ? data.data : [];
@@ -308,30 +288,27 @@ export const fetchCropList = createAsyncThunk<
         .filter(
           (item: any) =>
             item &&
-            typeof item.id !== "undefined" &&
-            typeof item.name === "string" &&
+            typeof item.id !== 'undefined' &&
+            typeof item.name === 'string' &&
             item.name.trim().length > 0 &&
-            (item.crop_status === undefined || Number(item.crop_status) === 1),
+            (item.crop_status === undefined || Number(item.crop_status) === 1)
         )
         .map((item: any) => ({
           id: Number(item.id),
           label: String(item.name).trim(),
-          slug: typeof item.slug === "string" ? item.slug : undefined,
-          category: typeof item.category === "string" ? item.category : null,
-          season: typeof item.season === "string" ? item.season : null,
-          sourceName:
-            typeof item.source_name === "string" ? item.source_name : null,
+          slug: typeof item.slug === 'string' ? item.slug : undefined,
+          category: typeof item.category === 'string' ? item.category : null,
+          season: typeof item.season === 'string' ? item.season : null,
+          sourceName: typeof item.source_name === 'string' ? item.source_name : null,
         }));
 
       if (normalized.length === 0) {
-        return rejectWithValue("No crops returned from server.");
+        return rejectWithValue('No crops returned from server.');
       }
 
       return normalized;
     } catch (err) {
-      return rejectWithValue(
-        formatNetworkError(err, "Unable to load crop list."),
-      );
+      return rejectWithValue(formatNetworkError(err, 'Unable to load crop list.'));
     }
   },
   {
@@ -341,7 +318,7 @@ export const fetchCropList = createAsyncThunk<
       if (auth.cropsError && !(arg && arg.force)) return false;
       return true;
     },
-  },
+  }
 );
 
 /**
@@ -352,23 +329,19 @@ export const registerUser = createAsyncThunk<
   RegisterRequestPayload,
   { state: { auth: AuthState }; rejectValue: string }
 >(
-  "auth/registerUser",
+  'auth/registerUser',
   async (payload, { getState, rejectWithValue, signal }) => {
     const countryIsoFromName = findCountryByName(payload.country)?.iso;
-    const fallbackIso =
-      countryIsoFromName ||
-      getState().auth.pendingCountryIso ||
-      DEFAULT_COUNTRY_ISO;
+    const fallbackIso = countryIsoFromName || getState().auth.pendingCountryIso || DEFAULT_COUNTRY_ISO;
     const fullPhone = normalizeFullPhone(payload.mobile, fallbackIso);
     const phoneCountry = findCountryByDialCode(fullPhone, fallbackIso);
     const phoneCountryIso = phoneCountry.iso;
-    const resolvedCountry =
-      payload.country?.trim() || phoneCountry.name || "India";
+    const resolvedCountry = payload.country?.trim() || phoneCountry.name || 'India';
     const trimmedEmail = payload.email?.trim();
     const hasCoords =
-      typeof payload.latitude === "number" &&
+      typeof payload.latitude === 'number' &&
       Number.isFinite(payload.latitude) &&
-      typeof payload.longitude === "number" &&
+      typeof payload.longitude === 'number' &&
       Number.isFinite(payload.longitude);
 
     const apiBody = {
@@ -385,47 +358,34 @@ export const registerUser = createAsyncThunk<
 
     const requestPayload: RegisterRequestPayload = {
       ...apiBody,
-      ...(hasCoords
-        ? { latitude: payload.latitude, longitude: payload.longitude }
-        : {}),
+      ...(hasCoords ? { latitude: payload.latitude, longitude: payload.longitude } : {}),
     };
 
     try {
-      const response = await fetch(
-        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.REGISTER}`,
-        {
-          method: "POST",
-          headers: AUTH_REQUEST_HEADERS,
-          body: JSON.stringify(apiBody),
-          signal,
-        },
-      );
+      const response = await fetch(`${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.REGISTER}`, {
+        method: 'POST',
+        headers: AUTH_REQUEST_HEADERS,
+        body: JSON.stringify(apiBody),
+        signal,
+      });
 
       const data = await response.json().catch(() => ({}));
-      const serverMsg = typeof data?.message === "string" ? data.message : "";
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
 
       if (!response.ok || data?.success === false) {
-        if (
-          response.status === 409 ||
-          /already registered|already exists/i.test(serverMsg)
-        ) {
+        if (response.status === 409 || /already registered|already exists/i.test(serverMsg)) {
           return {
-            outcome: "already_registered",
+            outcome: 'already_registered',
             mobile: fullPhone,
             countryIso: phoneCountryIso,
             message:
-              serverMsg ||
-              "Mobile number is already registered. Sign in with OTP instead.",
+              serverMsg || 'Mobile number is already registered. Sign in with OTP instead.',
           };
         }
-        return rejectWithValue(
-          serverMsg || "Registration failed. Please verify your details.",
-        );
+        return rejectWithValue(serverMsg || 'Registration failed. Please verify your details.');
       }
 
-      const headerToken =
-        response.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
-        null;
+      const headerToken = response.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || null;
       const token = extractJwtToken(data) || headerToken;
 
       if (token) {
@@ -433,49 +393,42 @@ export const registerUser = createAsyncThunk<
           data,
           fullPhone,
           requestPayload,
-          decodeJwtPayload(token),
+          decodeJwtPayload(token)
         );
         saveAuthStorage(token, user);
-        return { outcome: "authenticated", token, user };
+        return { outcome: 'authenticated', token, user };
       }
 
       if (data?.alreadyRegistered && !data?.pendingVerification) {
         return {
-          outcome: "already_registered",
+          outcome: 'already_registered',
           mobile: fullPhone,
           countryIso: phoneCountryIso,
           message:
-            serverMsg ||
-            "This mobile number is already registered. Tap Send OTP to sign in.",
+            serverMsg || 'This mobile number is already registered. Tap Send OTP to sign in.',
         };
       }
 
       return {
-        outcome: "otp_required",
+        outcome: 'otp_required',
         mobile: fullPhone,
         countryIso: phoneCountryIso,
         registerData: requestPayload,
-        message:
-          serverMsg ||
-          "Registration initiated. Enter the OTP sent to your mobile.",
+        message: serverMsg || 'Registration initiated. Enter the OTP sent to your mobile.',
       };
     } catch (err) {
-      return rejectWithValue(
-        formatNetworkError(err, "Unable to complete registration."),
-      );
+      return rejectWithValue(formatNetworkError(err, 'Unable to complete registration.'));
     }
   },
   {
     condition: (payload, { getState }) => {
       const { auth } = getState();
-      if (auth.registering || auth.sendingOtp || auth.verifyingOtp)
-        return false;
-      const fallbackIso =
-        findCountryByName(payload.country)?.iso || auth.pendingCountryIso;
+      if (auth.registering || auth.sendingOtp || auth.verifyingOtp) return false;
+      const fallbackIso = findCountryByName(payload.country)?.iso || auth.pendingCountryIso;
       const fullPhone = normalizeFullPhone(payload.mobile, fallbackIso);
       return isValidE164Mobile(fullPhone);
     },
-  },
+  }
 );
 
 /**
@@ -484,53 +437,41 @@ export const registerUser = createAsyncThunk<
 export const verifyOtp = createAsyncThunk<
   { token: string; user: UserProfile },
   { mobile: string; otp: string },
-  {
-    state: { auth: AuthState };
-    rejectValue: { message: string; verifyKey: string };
-  }
+  { state: { auth: AuthState }; rejectValue: { message: string; verifyKey: string } }
 >(
-  "auth/verifyOtp",
+  'auth/verifyOtp',
   async ({ mobile, otp }, { getState, rejectWithValue, signal }) => {
-    const fullPhone = normalizeFullPhone(
-      mobile,
-      getState().auth.pendingCountryIso,
-    );
-    const cleanOtp = otp.replace(/\D/g, "").slice(0, 6);
+    const fullPhone = normalizeFullPhone(mobile, getState().auth.pendingCountryIso);
+    const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
     const verifyKey = `${fullPhone}:${cleanOtp}`;
 
     try {
-      const response = await fetch(
-        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.VERIFY_OTP}`,
-        {
-          method: "POST",
-          headers: AUTH_REQUEST_HEADERS,
-          body: JSON.stringify({
-            mobile: fullPhone,
-            otp: cleanOtp,
-          }),
-          signal,
-        },
-      );
+      const response = await fetch(`${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.VERIFY_OTP}`, {
+        method: 'POST',
+        headers: AUTH_REQUEST_HEADERS,
+        body: JSON.stringify({
+          mobile: fullPhone,
+          otp: cleanOtp,
+        }),
+        signal,
+      });
 
       const data = await response.json().catch(() => ({}));
-      const serverMsg = typeof data?.message === "string" ? data.message : "";
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
 
       if (!response.ok || data?.success === false) {
         return rejectWithValue({
-          message: serverMsg || "Invalid or expired OTP. Please try again.",
+          message: serverMsg || 'Invalid or expired OTP. Please try again.',
           verifyKey,
         });
       }
 
-      const headerToken =
-        response.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
-        null;
+      const headerToken = response.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || null;
       const token = extractJwtToken(data) || headerToken;
 
       if (!token) {
         return rejectWithValue({
-          message:
-            "Verification succeeded, but no JWT token was returned by the server.",
+          message: 'Verification succeeded, but no JWT token was returned by the server.',
           verifyKey,
         });
       }
@@ -540,14 +481,14 @@ export const verifyOtp = createAsyncThunk<
         data,
         fullPhone,
         pendingRegisterData,
-        decodeJwtPayload(token),
+        decodeJwtPayload(token)
       );
 
       saveAuthStorage(token, user);
       return { token, user };
     } catch (err) {
       return rejectWithValue({
-        message: formatNetworkError(err, "OTP verification failed."),
+        message: formatNetworkError(err, 'OTP verification failed.'),
         verifyKey,
       });
     }
@@ -555,16 +496,15 @@ export const verifyOtp = createAsyncThunk<
   {
     condition: ({ mobile, otp }, { getState }) => {
       const { auth } = getState();
-      if (auth.verifyingOtp || auth.sendingOtp || auth.registering)
-        return false;
+      if (auth.verifyingOtp || auth.sendingOtp || auth.registering) return false;
       const fullPhone = normalizeFullPhone(mobile, auth.pendingCountryIso);
-      const cleanOtp = otp.replace(/\D/g, "");
+      const cleanOtp = otp.replace(/\D/g, '');
       if (!isValidE164Mobile(fullPhone) || cleanOtp.length !== 6) return false;
       // Avoid duplicate network calls when user retries exact unchanged invalid OTP
       if (auth.lastFailedVerifyKey === `${fullPhone}:${cleanOtp}`) return false;
       return true;
     },
-  },
+  }
 );
 
 /**
@@ -575,41 +515,33 @@ export const fetchUserProfile = createAsyncThunk<
   { userId?: string; force?: boolean } | void,
   { state: { auth: AuthState }; rejectValue: string }
 >(
-  "auth/fetchUserProfile",
+  'auth/fetchUserProfile',
   async (arg, { getState, rejectWithValue, signal }) => {
     const { auth } = getState();
     const decoded = auth.token ? decodeJwtPayload(auth.token) : null;
     const userId = arg?.userId || resolveNumericUserId(auth.user, decoded);
     if (!userId) {
-      return rejectWithValue("Unable to determine user ID for profile lookup.");
+      return rejectWithValue('Unable to determine user ID for profile lookup.');
     }
 
     try {
-      const response = await fetch(
-        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.GET_PROFILE(userId)}`,
-        {
-          method: "GET",
-          headers: {
-            accept: "*/*",
-            ...getAuthHeaders(),
-          },
-          signal,
+      const response = await fetch(`${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.GET_PROFILE(userId)}`, {
+        method: 'GET',
+        headers: {
+          accept: '*/*',
+          ...getAuthHeaders(),
         },
-      );
+        signal,
+      });
 
       const data = await response.json().catch(() => ({}));
-      const serverMsg = typeof data?.message === "string" ? data.message : "";
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
 
       if (!response.ok || data?.success === false) {
-        return rejectWithValue(serverMsg || "Failed to fetch user profile.");
+        return rejectWithValue(serverMsg || 'Failed to fetch user profile.');
       }
 
-      const mapped = mapApiUserToProfile(
-        data,
-        auth.user?.phone || "",
-        null,
-        decoded,
-      );
+      const mapped = mapApiUserToProfile(data, auth.user?.phone || '', null, decoded);
       const current = auth.user;
 
       const merged: UserProfile = {
@@ -619,27 +551,19 @@ export const fetchUserProfile = createAsyncThunk<
         holding: data?.data?.holding || current?.holding || mapped.holding,
         station: data?.data?.station || mapped.station || current?.station,
         kisanId: data?.data?.kisanId || current?.kisanId || mapped.kisanId,
-        pmfbyPolicy:
-          data?.data?.pmfbyPolicy || current?.pmfbyPolicy || mapped.pmfbyPolicy,
-        insuredSum:
-          data?.data?.insuredSum || current?.insuredSum || mapped.insuredSum,
+        pmfbyPolicy: data?.data?.pmfbyPolicy || current?.pmfbyPolicy || mapped.pmfbyPolicy,
+        insuredSum: data?.data?.insuredSum || current?.insuredSum || mapped.insuredSum,
         linkedBankMask:
-          data?.data?.linkedBankMask ||
-          current?.linkedBankMask ||
-          mapped.linkedBankMask,
+          data?.data?.linkedBankMask || current?.linkedBankMask || mapped.linkedBankMask,
         registeredParcelsCount:
-          typeof data?.data?.registeredParcelsCount === "number"
+          typeof data?.data?.registeredParcelsCount === 'number'
             ? data.data.registeredParcelsCount
-            : (current?.registeredParcelsCount ??
-              mapped.registeredParcelsCount),
-        landscape:
-          data?.data?.landscape || current?.landscape || mapped.landscape,
+            : current?.registeredParcelsCount ?? mapped.registeredParcelsCount,
+        landscape: data?.data?.landscape || current?.landscape || mapped.landscape,
         // Respect explicit server photo_url when present; keep existing non-blob avatar if server photo_url is null
         avatar:
           mapped.avatar ||
-          (current?.avatar && !current.avatar.startsWith("blob:")
-            ? current.avatar
-            : ""),
+          (current?.avatar && !current.avatar.startsWith('blob:') ? current.avatar : ''),
       };
 
       if (auth.token) {
@@ -648,9 +572,7 @@ export const fetchUserProfile = createAsyncThunk<
 
       return { user: merged, userId };
     } catch (err) {
-      return rejectWithValue(
-        formatNetworkError(err, "Unable to load user profile."),
-      );
+      return rejectWithValue(formatNetworkError(err, 'Unable to load user profile.'));
     }
   },
   {
@@ -661,16 +583,12 @@ export const fetchUserProfile = createAsyncThunk<
       const decoded = auth.token ? decodeJwtPayload(auth.token) : null;
       const userId = arg?.userId || resolveNumericUserId(auth.user, decoded);
       if (!userId) return false;
-      if (
-        auth.profileLoaded &&
-        auth.lastProfileUserId === userId &&
-        !(arg && arg.force)
-      ) {
+      if (auth.profileLoaded && auth.lastProfileUserId === userId && !(arg && arg.force)) {
         return false;
       }
       return true;
     },
-  },
+  }
 );
 
 /**
@@ -688,16 +606,10 @@ export const saveUserProfile = createAsyncThunk<
   },
   { state: { auth: AuthState }; rejectValue: string }
 >(
-  "auth/saveUserProfile",
+  'auth/saveUserProfile',
   async (
-    {
-      userId: explicitId,
-      apiPayload,
-      photoUploadKey,
-      removePhoto,
-      localOverrides,
-    },
-    { getState, rejectWithValue, signal },
+    { userId: explicitId, apiPayload, photoUploadKey, removePhoto, localOverrides },
+    { getState, rejectWithValue, signal }
   ) => {
     const { auth } = getState();
     const decoded = auth.token ? decodeJwtPayload(auth.token) : null;
@@ -705,7 +617,7 @@ export const saveUserProfile = createAsyncThunk<
 
     if (!userId) {
       releasePendingPhotoBlob(photoUploadKey);
-      return rejectWithValue("Unable to determine user ID for profile update.");
+      return rejectWithValue('Unable to determine user ID for profile update.');
     }
 
     const photoBlob = consumePendingPhotoBlob(photoUploadKey);
@@ -713,81 +625,72 @@ export const saveUserProfile = createAsyncThunk<
     try {
       const payloadUserId = String(apiPayload.userId ?? userId).trim();
       const formData = new FormData();
-      formData.append("userId", payloadUserId);
-      formData.append("full_name", apiPayload.full_name.trim());
+      formData.append('userId', payloadUserId);
+      formData.append('full_name', apiPayload.full_name.trim());
       if (apiPayload.email && apiPayload.email.trim()) {
-        formData.append("email", apiPayload.email.trim());
+        formData.append('email', apiPayload.email.trim());
       }
-      formData.append("mobile", apiPayload.mobile);
-      if (
-        typeof apiPayload.crop_id === "number" &&
-        Number.isFinite(apiPayload.crop_id)
-      ) {
-        formData.append("crop_id", String(apiPayload.crop_id));
+      formData.append('mobile', apiPayload.mobile);
+      if (typeof apiPayload.crop_id === 'number' && Number.isFinite(apiPayload.crop_id)) {
+        formData.append('crop_id', String(apiPayload.crop_id));
       }
       if (apiPayload.country && apiPayload.country.trim()) {
-        formData.append("country", apiPayload.country.trim());
+        formData.append('country', apiPayload.country.trim());
       }
       if (apiPayload.state && apiPayload.state.trim()) {
-        formData.append("state", apiPayload.state.trim());
+        formData.append('state', apiPayload.state.trim());
       }
       if (apiPayload.district && apiPayload.district.trim()) {
-        formData.append("district", apiPayload.district.trim());
+        formData.append('district', apiPayload.district.trim());
       }
       if (apiPayload.village && apiPayload.village.trim()) {
-        formData.append("village", apiPayload.village.trim());
+        formData.append('village', apiPayload.village.trim());
       }
       if (apiPayload.pincode && apiPayload.pincode.trim()) {
-        formData.append("pincode", apiPayload.pincode.trim());
+        formData.append('pincode', apiPayload.pincode.trim());
       }
-      if (
-        typeof apiPayload.latitude === "number" &&
-        Number.isFinite(apiPayload.latitude)
-      ) {
-        formData.append("latitude", String(apiPayload.latitude));
+      if (typeof apiPayload.latitude === 'number' && Number.isFinite(apiPayload.latitude)) {
+        formData.append('latitude', String(apiPayload.latitude));
       }
-      if (
-        typeof apiPayload.longitude === "number" &&
-        Number.isFinite(apiPayload.longitude)
-      ) {
-        formData.append("longitude", String(apiPayload.longitude));
+      if (typeof apiPayload.longitude === 'number' && Number.isFinite(apiPayload.longitude)) {
+        formData.append('longitude', String(apiPayload.longitude));
       }
       if (photoBlob) {
         if (photoBlob instanceof File) {
-          formData.append("photo_url", photoBlob);
+          formData.append('photo_url', photoBlob);
         } else {
           const extFromType =
-            photoBlob.type && photoBlob.type.includes("/")
-              ? photoBlob.type.split("/")[1].replace("jpeg", "jpg")
-              : "jpg";
-          formData.append("photo_url", photoBlob, `profile.${extFromType}`);
+            photoBlob.type && photoBlob.type.includes('/')
+              ? photoBlob.type.split('/')[1].replace('jpeg', 'jpg')
+              : 'jpg';
+          formData.append('photo_url', photoBlob, `profile.${extFromType}`);
         }
       } else if (removePhoto) {
-        formData.append("photo_url", "");
+        formData.append('photo_url', '');
       }
 
       const response = await fetch(
         `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.UPDATE_PROFILE(userId)}`,
         {
-          method: "PUT",
+          method: 'PUT',
           headers: {
-            accept: "*/*",
+            accept: '*/*',
             ...getAuthHeaders(),
           },
           body: formData,
           signal,
-        },
+        }
       );
 
       const data = await response.json().catch(() => ({}));
-      const serverMsg = typeof data?.message === "string" ? data.message : "";
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
 
       if (!response.ok || data?.success === false) {
-        return rejectWithValue(serverMsg || "Failed to update profile.");
+        return rejectWithValue(serverMsg || 'Failed to update profile.');
       }
 
       let serverProfile =
-        data?.data && typeof data.data === "object"
+        data?.data && typeof data.data === 'object'
           ? mapApiUserToProfile(data, apiPayload.mobile, null, decoded)
           : null;
 
@@ -803,25 +706,21 @@ export const saveUserProfile = createAsyncThunk<
           const profileRes = await fetch(
             `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.GET_PROFILE(userId)}`,
             {
-              method: "GET",
+              method: 'GET',
               headers: {
-                accept: "*/*",
+                accept: '*/*',
                 ...getAuthHeaders(),
               },
               signal,
-            },
+            }
           );
           const profileJson = await profileRes.json().catch(() => null);
-          if (
-            profileRes.ok &&
-            profileJson?.success !== false &&
-            profileJson?.data
-          ) {
+          if (profileRes.ok && profileJson?.success !== false && profileJson?.data) {
             serverProfile = mapApiUserToProfile(
               profileJson,
               apiPayload.mobile,
               null,
-              decoded,
+              decoded
             );
           }
         } catch {
@@ -831,37 +730,24 @@ export const saveUserProfile = createAsyncThunk<
 
       const baseUser = auth.user;
       const countryOpt =
-        findCountryByName(apiPayload.country) ||
-        findCountryByDialCode(apiPayload.mobile);
-      const formattedMobile = formatPhoneForDisplay(
-        apiPayload.mobile,
-        countryOpt.iso,
-      );
-      const hasVillageOverride = Boolean(
-        localOverrides && "village" in localOverrides,
-      );
+        findCountryByName(apiPayload.country) || findCountryByDialCode(apiPayload.mobile);
+      const formattedMobile = formatPhoneForDisplay(apiPayload.mobile, countryOpt.iso);
+      const hasVillageOverride = Boolean(localOverrides && 'village' in localOverrides);
       const nextVillage = hasVillageOverride
         ? localOverrides?.village?.trim() || undefined
-        : apiPayload.village?.trim() ||
-          serverProfile?.village ||
-          baseUser?.village;
-      const nextDistrict =
-        serverProfile?.district || apiPayload.district.trim();
+        : apiPayload.village?.trim() || serverProfile?.village || baseUser?.village;
+      const nextDistrict = serverProfile?.district || apiPayload.district.trim();
       const nextState = serverProfile?.state || apiPayload.state.trim();
-      const nextCountry =
-        serverProfile?.country || apiPayload.country.trim() || "India";
-      const locationParts = [nextVillage, nextDistrict, nextState].filter(
-        Boolean,
-      );
+      const nextCountry = serverProfile?.country || apiPayload.country.trim() || 'India';
+      const locationParts = [nextVillage, nextDistrict, nextState].filter(Boolean);
 
       const locationChanged =
-        (typeof apiPayload.latitude === "number" &&
-          typeof baseUser?.latitude === "number" &&
+        (typeof apiPayload.latitude === 'number' &&
+          typeof baseUser?.latitude === 'number' &&
           (Math.abs(apiPayload.latitude - baseUser.latitude) > 0.25 ||
-            Math.abs((apiPayload.longitude ?? 0) - (baseUser.longitude ?? 0)) >
-              0.25)) ||
+            Math.abs((apiPayload.longitude ?? 0) - (baseUser.longitude ?? 0)) > 0.25)) ||
         (apiPayload.district.trim().toLowerCase() !==
-          (baseUser?.district || "").trim().toLowerCase() &&
+          (baseUser?.district || '').trim().toLowerCase() &&
           apiPayload.district.trim().length > 0);
 
       const resolvedImdDistrictId =
@@ -884,54 +770,42 @@ export const saveUserProfile = createAsyncThunk<
         id: serverProfile?.id || baseUser?.id || `farmer-${userId}`,
         rawId: serverProfile?.rawId || baseUser?.rawId || String(userId),
         name: serverProfile?.name || apiPayload.full_name.trim(),
-        phone:
-          formattedMobile ||
-          serverProfile?.phone ||
-          baseUser?.phone ||
-          apiPayload.mobile,
+        phone: formattedMobile || serverProfile?.phone || baseUser?.phone || apiPayload.mobile,
         email: serverProfile?.email || apiPayload.email || undefined,
-        role:
-          localOverrides?.role ||
-          serverProfile?.role ||
-          baseUser?.role ||
-          "Farmer account",
+        role: localOverrides?.role || serverProfile?.role || baseUser?.role || 'Farmer account',
         farmerPartner:
           localOverrides?.farmerPartner ||
           serverProfile?.farmerPartner ||
           baseUser?.farmerPartner ||
-          "Farmer Partner",
-        holding:
-          localOverrides?.holding ||
-          serverProfile?.holding ||
-          baseUser?.holding ||
-          "1.0 Acre",
+          'Farmer Partner',
+        holding: localOverrides?.holding || serverProfile?.holding || baseUser?.holding || '1.0 Acre',
         station:
           localOverrides?.station ||
           serverProfile?.station ||
           (nextVillage || nextDistrict || nextCountry
             ? `Ag-Weather Station • ${nextVillage || nextDistrict || nextCountry}`
-            : baseUser?.station || "Ag-Weather Station"),
+            : baseUser?.station || 'Ag-Weather Station'),
         kisanId:
           localOverrides?.kisanId ||
           serverProfile?.kisanId ||
           baseUser?.kisanId ||
-          `KD-${String(userId).padStart(6, "0")}`,
+          `KD-${String(userId).padStart(6, '0')}`,
         pmfbyPolicy:
           localOverrides?.pmfbyPolicy ||
           serverProfile?.pmfbyPolicy ||
           baseUser?.pmfbyPolicy ||
-          "",
+          '',
         insuredSum:
           localOverrides?.insuredSum ||
           serverProfile?.insuredSum ||
           baseUser?.insuredSum ||
-          "",
+          '',
         linkedBankMask:
           localOverrides?.linkedBankMask ||
           serverProfile?.linkedBankMask ||
           baseUser?.linkedBankMask ||
-          "",
-        landscape: serverProfile?.landscape || baseUser?.landscape || "",
+          '',
+        landscape: serverProfile?.landscape || baseUser?.landscape || '',
         registeredParcelsCount:
           localOverrides?.registeredParcelsCount ??
           serverProfile?.registeredParcelsCount ??
@@ -940,44 +814,42 @@ export const saveUserProfile = createAsyncThunk<
         avatar:
           serverProfile?.avatar ||
           (removePhoto
-            ? ""
-            : (apiPayload.photo_url && !apiPayload.photo_url.startsWith("blob:")
+            ? ''
+            : (apiPayload.photo_url && !apiPayload.photo_url.startsWith('blob:')
                 ? apiPayload.photo_url.trim()
-                : baseUser?.avatar && !baseUser.avatar.startsWith("blob:")
+                : baseUser?.avatar && !baseUser.avatar.startsWith('blob:')
                   ? baseUser.avatar
-                  : "") || ""),
+                  : '') || ''),
         cropId: serverProfile?.cropId ?? apiPayload.crop_id,
         country: nextCountry,
         state: nextState || undefined,
         district: nextDistrict || undefined,
         village: nextVillage || undefined,
         pincode:
-          localOverrides && "pincode" in localOverrides
+          localOverrides && 'pincode' in localOverrides
             ? localOverrides.pincode?.trim() || undefined
             : serverProfile?.pincode || apiPayload.pincode.trim() || undefined,
         latitude:
-          localOverrides && typeof localOverrides.latitude === "number"
+          localOverrides && typeof localOverrides.latitude === 'number'
             ? localOverrides.latitude
-            : (serverProfile?.latitude ??
-              (typeof apiPayload.latitude === "number" &&
-              Number.isFinite(apiPayload.latitude)
+            : serverProfile?.latitude ??
+              (typeof apiPayload.latitude === 'number' && Number.isFinite(apiPayload.latitude)
                 ? apiPayload.latitude
-                : undefined)),
+                : undefined),
         longitude:
-          localOverrides && typeof localOverrides.longitude === "number"
+          localOverrides && typeof localOverrides.longitude === 'number'
             ? localOverrides.longitude
-            : (serverProfile?.longitude ??
-              (typeof apiPayload.longitude === "number" &&
-              Number.isFinite(apiPayload.longitude)
+            : serverProfile?.longitude ??
+              (typeof apiPayload.longitude === 'number' && Number.isFinite(apiPayload.longitude)
                 ? apiPayload.longitude
-                : undefined)),
+                : undefined),
         imdDistrictId: resolvedImdDistrictId,
         cityForecastStationCode: resolvedCityForecastCode,
         imdStationId: resolvedImdStationId,
         location:
           locationParts.length > 0
-            ? locationParts.join(", ")
-            : nextCountry || baseUser?.location || "",
+            ? locationParts.join(', ')
+            : nextCountry || baseUser?.location || '',
       };
 
       if (auth.token) {
@@ -986,14 +858,12 @@ export const saveUserProfile = createAsyncThunk<
 
       return {
         user: merged,
-        message: serverMsg || "Profile updated successfully.",
+        message: serverMsg || 'Profile updated successfully.',
       };
     } catch (err) {
-      return rejectWithValue(
-        formatNetworkError(err, "Unable to update profile."),
-      );
+      return rejectWithValue(formatNetworkError(err, 'Unable to update profile.'));
     }
-  },
+  }
 );
 
 /**
@@ -1004,7 +874,7 @@ export const syncProfileWithLocation = createAsyncThunk<
   boolean,
   WeatherLocation,
   { state: { auth: AuthState } }
->("auth/syncProfileWithLocation", async (loc, { dispatch, getState }) => {
+>('auth/syncProfileWithLocation', async (loc, { dispatch, getState }) => {
   const { auth } = getState();
   if (!auth.isAuthenticated || !auth.token || !auth.user) return false;
 
@@ -1014,20 +884,19 @@ export const syncProfileWithLocation = createAsyncThunk<
   if (!userId) return false;
 
   const hasAddressParts = Boolean(
-    loc.village?.trim() || loc.district?.trim() || loc.state?.trim(),
+    loc.village?.trim() || loc.district?.trim() || loc.state?.trim()
   );
-  const nextCountry =
-    (loc.country || user.country || "India").trim() || "India";
-  const nextVillage = loc.village?.trim() || "";
+  const nextCountry = (loc.country || user.country || 'India').trim() || 'India';
+  const nextVillage = loc.village?.trim() || '';
   const nextState =
-    loc.state?.trim() || (!hasAddressParts ? user.state?.trim() || "" : "");
+    loc.state?.trim() || (!hasAddressParts ? user.state?.trim() || '' : '');
   const nextDistrict =
     loc.district?.trim() ||
     nextVillage ||
     nextState ||
-    loc.label.split(",")[0]?.trim() ||
-    (!hasAddressParts ? user.district?.trim() || "" : "");
-  const nextPincode = loc.pincode?.trim() || "";
+    loc.label.split(',')[0]?.trim() ||
+    (!hasAddressParts ? user.district?.trim() || '' : '');
+  const nextPincode = loc.pincode?.trim() || '';
 
   const fallbackCountryIso =
     findCountryByName(nextCountry)?.iso || DEFAULT_COUNTRY_ISO;
@@ -1037,15 +906,12 @@ export const syncProfileWithLocation = createAsyncThunk<
 
   const apiPayload: UpdateProfileRequestPayload = {
     userId,
-    full_name: (user.name || "Farmer").trim(),
+    full_name: (user.name || 'Farmer').trim(),
     photo_url:
-      user.avatar && !user.avatar.startsWith("blob:")
-        ? user.avatar.trim()
-        : null,
+      user.avatar && !user.avatar.startsWith('blob:') ? user.avatar.trim() : null,
     email: user.email?.trim() || null,
     mobile: normalizedMobile,
-    crop_id:
-      typeof user.cropId === "number" && user.cropId > 0 ? user.cropId : 1,
+    crop_id: typeof user.cropId === 'number' && user.cropId > 0 ? user.cropId : 1,
     country: nextCountry,
     state: nextState,
     district: nextDistrict,
@@ -1071,24 +937,24 @@ export const syncProfileWithLocation = createAsyncThunk<
           longitude: Number.isFinite(loc.longitude) ? loc.longitude : undefined,
           station: `Ag-Weather Station • ${nextVillage || nextDistrict || nextCountry}`,
         },
-      }),
+      })
     ).unwrap();
     return true;
   } catch (err) {
     console.warn(
-      "[LocationProfileSync]",
-      typeof err === "string" && err
+      '[LocationProfileSync]',
+      typeof err === 'string' && err
         ? err
         : err instanceof Error && err.message
           ? err.message
-          : "Failed to sync location with profile.",
+          : 'Failed to sync location with profile.'
     );
     return false;
   }
 });
 
 const authSlice = createSlice({
-  name: "auth",
+  name: 'auth',
   initialState,
   reducers: {
     openAuthModal(state) {
@@ -1099,7 +965,7 @@ const authSlice = createSlice({
       state.isAuthModalOpen = false;
       state.error = null;
       state.statusMessage = null;
-      state.authStep = "mobile";
+      state.authStep = 'mobile';
       state.sendingOtp = false;
       state.registering = false;
       state.verifyingOtp = false;
@@ -1107,20 +973,16 @@ const authSlice = createSlice({
     },
     setAuthStep(
       state,
-      action: PayloadAction<{
-        step: AuthStep;
-        mobile?: string;
-        countryIso?: string;
-      }>,
+      action: PayloadAction<{ step: AuthStep; mobile?: string; countryIso?: string }>
     ) {
       state.authStep = action.payload.step;
       if (action.payload.countryIso) {
         state.pendingCountryIso = action.payload.countryIso;
       }
-      if (typeof action.payload.mobile === "string") {
+      if (typeof action.payload.mobile === 'string') {
         state.pendingPhone = action.payload.mobile
           ? normalizeFullPhone(action.payload.mobile, state.pendingCountryIso)
-          : "";
+          : '';
       }
       state.error = null;
       state.statusMessage = null;
@@ -1135,9 +997,9 @@ const authSlice = createSlice({
       state.user = null;
       state.token = null;
       state.isAuthenticated = false;
-      state.authStep = "mobile";
-      state.otpOrigin = "login";
-      state.pendingPhone = "";
+      state.authStep = 'mobile';
+      state.otpOrigin = 'login';
+      state.pendingPhone = '';
       state.pendingCountryIso = DEFAULT_COUNTRY_ISO;
       state.pendingRegisterData = null;
       state.statusMessage = null;
@@ -1158,13 +1020,9 @@ const authSlice = createSlice({
         ...state.user,
         ...action.payload,
       };
-      const locationParts = [
-        merged.village,
-        merged.district,
-        merged.state,
-      ].filter(Boolean);
+      const locationParts = [merged.village, merged.district, merged.state].filter(Boolean);
       if (locationParts.length > 0) {
-        merged.location = locationParts.join(", ");
+        merged.location = locationParts.join(', ');
       } else if (merged.country) {
         merged.location = merged.country;
       }
@@ -1188,33 +1046,29 @@ const authSlice = createSlice({
         state.pendingCountryIso = action.payload.countryIso;
         state.error = null;
 
-        if (action.payload.outcome === "needs_registration") {
-          state.authStep = "register";
+        if (action.payload.outcome === 'needs_registration') {
+          state.authStep = 'register';
           state.statusMessage = action.payload.message;
           if (
             state.pendingRegisterData &&
-            normalizeFullPhone(
-              state.pendingRegisterData.mobile,
-              action.payload.countryIso,
-            ) !== action.payload.mobile
+            normalizeFullPhone(state.pendingRegisterData.mobile, action.payload.countryIso) !==
+              action.payload.mobile
           ) {
             state.pendingRegisterData = null;
           }
         } else {
-          state.authStep = "otp";
+          state.authStep = 'otp';
           if (!action.payload.reusedRecentOtp) {
-            state.otpOrigin = "login";
+            state.otpOrigin = 'login';
             state.lastOtpMobile = action.payload.mobile;
             state.lastOtpSentAt = Date.now();
           } else {
             const hasPendingForNumber =
               state.pendingRegisterData &&
-              normalizeFullPhone(
-                state.pendingRegisterData.mobile,
-                action.payload.countryIso,
-              ) === action.payload.mobile;
+              normalizeFullPhone(state.pendingRegisterData.mobile, action.payload.countryIso) ===
+                action.payload.mobile;
             if (!hasPendingForNumber) {
-              state.otpOrigin = "login";
+              state.otpOrigin = 'login';
             }
           }
           state.statusMessage = action.payload.message;
@@ -1224,7 +1078,7 @@ const authSlice = createSlice({
       .addCase(sendOtp.rejected, (state, action) => {
         state.sendingOtp = false;
         if (!action.meta.condition) {
-          state.error = action.payload || "Failed to send OTP.";
+          state.error = action.payload || 'Failed to send OTP.';
         }
       })
       // registerUser
@@ -1237,29 +1091,29 @@ const authSlice = createSlice({
         state.registering = false;
         state.error = null;
 
-        if (action.payload.outcome === "authenticated") {
+        if (action.payload.outcome === 'authenticated') {
           state.token = action.payload.token;
           state.user = action.payload.user;
           state.isAuthenticated = true;
           state.isAuthModalOpen = false;
-          state.authStep = "mobile";
-          state.pendingPhone = "";
+          state.authStep = 'mobile';
+          state.pendingPhone = '';
           state.pendingCountryIso = DEFAULT_COUNTRY_ISO;
           state.pendingRegisterData = null;
           state.statusMessage = null;
           state.profileLoaded = false;
           state.profileError = null;
-        } else if (action.payload.outcome === "already_registered") {
+        } else if (action.payload.outcome === 'already_registered') {
           state.pendingPhone = action.payload.mobile;
           state.pendingCountryIso = action.payload.countryIso;
-          state.authStep = "mobile";
+          state.authStep = 'mobile';
           state.statusMessage = action.payload.message;
         } else {
           state.pendingPhone = action.payload.mobile;
           state.pendingCountryIso = action.payload.countryIso;
           state.pendingRegisterData = action.payload.registerData;
-          state.otpOrigin = "register";
-          state.authStep = "otp";
+          state.otpOrigin = 'register';
+          state.authStep = 'otp';
           state.statusMessage = action.payload.message;
           state.lastOtpMobile = action.payload.mobile;
           state.lastOtpSentAt = Date.now();
@@ -1269,7 +1123,7 @@ const authSlice = createSlice({
       .addCase(registerUser.rejected, (state, action) => {
         state.registering = false;
         if (!action.meta.condition) {
-          state.error = action.payload || "Registration failed.";
+          state.error = action.payload || 'Registration failed.';
         }
       })
       // verifyOtp
@@ -1283,9 +1137,9 @@ const authSlice = createSlice({
         state.user = action.payload.user;
         state.isAuthenticated = true;
         state.isAuthModalOpen = false;
-        state.authStep = "mobile";
-        state.otpOrigin = "login";
-        state.pendingPhone = "";
+        state.authStep = 'mobile';
+        state.otpOrigin = 'login';
+        state.pendingPhone = '';
         state.pendingCountryIso = DEFAULT_COUNTRY_ISO;
         state.pendingRegisterData = null;
         state.statusMessage = null;
@@ -1302,7 +1156,7 @@ const authSlice = createSlice({
           state.error = action.payload.message;
           state.lastFailedVerifyKey = action.payload.verifyKey;
         } else if (!action.meta.condition) {
-          state.error = "OTP verification failed.";
+          state.error = 'OTP verification failed.';
         }
       })
       // fetchCropList
@@ -1319,7 +1173,7 @@ const authSlice = createSlice({
       .addCase(fetchCropList.rejected, (state, action) => {
         state.cropsLoading = false;
         if (!action.meta.condition) {
-          state.cropsError = action.payload || "Failed to load crops.";
+          state.cropsError = action.payload || 'Failed to load crops.';
         }
       })
       // fetchUserProfile
@@ -1337,8 +1191,7 @@ const authSlice = createSlice({
       .addCase(fetchUserProfile.rejected, (state, action) => {
         state.profileLoading = false;
         if (!action.meta.condition) {
-          state.profileError =
-            action.payload || "Failed to fetch user profile.";
+          state.profileError = action.payload || 'Failed to fetch user profile.';
         }
       })
       // saveUserProfile
@@ -1355,14 +1208,13 @@ const authSlice = createSlice({
         }
         state.profileLoaded = true;
         state.user = action.payload.user;
-        state.lastProfileUserId =
-          action.payload.user.rawId || state.lastProfileUserId;
+        state.lastProfileUserId = action.payload.user.rawId || state.lastProfileUserId;
       })
       .addCase(saveUserProfile.rejected, (state, action) => {
         if (!action.meta.arg.silent) {
           state.profileUpdating = false;
           if (!action.meta.condition) {
-            state.profileError = action.payload || "Failed to update profile.";
+            state.profileError = action.payload || 'Failed to update profile.';
           }
         }
       })
@@ -1389,8 +1241,7 @@ export const {
 } = authSlice.actions;
 
 // Granular primitive & memoized selectors prevent unrelated UI re-renders
-export const selectIsAuthenticated = (state: { auth: AuthState }) =>
-  state.auth.isAuthenticated;
+export const selectIsAuthenticated = (state: { auth: AuthState }) => state.auth.isAuthenticated;
 export const selectAuthUser = (state: { auth: AuthState }) => state.auth.user;
 export const selectAuthToken = (state: { auth: AuthState }) => state.auth.token;
 
@@ -1406,7 +1257,7 @@ export const selectCropOptionsUi = createSelector(
     cropsLoading,
     cropsLoaded,
     cropsError,
-  }),
+  })
 );
 
 export const selectProfileUi = createSelector(
@@ -1417,19 +1268,13 @@ export const selectProfileUi = createSelector(
     (state: { auth: AuthState }) => state.auth.locationSyncing,
     (state: { auth: AuthState }) => state.auth.profileError,
   ],
-  (
+  (profileLoading, profileLoaded, profileUpdating, locationSyncing, profileError) => ({
     profileLoading,
     profileLoaded,
     profileUpdating,
     locationSyncing,
     profileError,
-  ) => ({
-    profileLoading,
-    profileLoaded,
-    profileUpdating,
-    locationSyncing,
-    profileError,
-  }),
+  })
 );
 
 export const selectAuthModalUi = createSelector(
@@ -1457,7 +1302,7 @@ export const selectAuthModalUi = createSelector(
     registering,
     verifyingOtp,
     statusMessage,
-    error,
+    error
   ) => ({
     isAuthModalOpen,
     authStep,
@@ -1470,7 +1315,7 @@ export const selectAuthModalUi = createSelector(
     verifyingOtp,
     statusMessage,
     error,
-  }),
+  })
 );
 
 export default authSlice.reducer;

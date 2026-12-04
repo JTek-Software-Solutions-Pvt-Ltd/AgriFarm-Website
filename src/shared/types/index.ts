@@ -72,6 +72,36 @@ export interface NearbyMandiArbitrage {
   diffNote?: string;
 }
 
+export type NearestMandisSearchType = 'nearest' | 'district' | 'state';
+
+export interface NearestMandiRecord {
+  crop_id: number;
+  crop_name: string;
+  mandi_id: number;
+  mandi_name: string;
+  district_id: number;
+  district_name: string;
+  state_id: number;
+  state_name: string;
+  min_price: number;
+  max_price: number;
+  modal_price: number;
+  market_date: string;
+  price_unit: string;
+  latitude: number | null;
+  longitude: number | null;
+  distance_km: number | null;
+}
+
+export interface NearestMandisResponse {
+  success: boolean;
+  searchType: NearestMandisSearchType;
+  message: string;
+  total: number;
+  data: NearestMandiRecord[];
+  statusCode?: number;
+}
+
 export interface CorporateTender {
   id: string;
   company: string;
@@ -129,7 +159,9 @@ export interface UserProfile {
   location: string;
   country?: string;
   state?: string;
+  stateId?: number;
   district?: string;
+  districtId?: number;
   village?: string;
   pincode?: string;
   cropId?: number;

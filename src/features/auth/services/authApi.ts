@@ -317,6 +317,8 @@ export function mapApiUserToProfile(
   const email = apiObj.email || registerFallback?.email || '';
   const cropId =
     parseOptionalCropId(apiObj.crop_id) ?? parseOptionalCropId(registerFallback?.crop_id);
+  const stateId = parseOptionalCropId(apiObj.state_id ?? apiObj.stateId);
+  const districtId = parseOptionalCropId(apiObj.district_id ?? apiObj.districtId);
   const primaryCrop =
     typeof apiObj.primary_crop === 'string' && apiObj.primary_crop.trim()
       ? apiObj.primary_crop.trim()
@@ -396,7 +398,9 @@ export function mapApiUserToProfile(
     location,
     country,
     state: state || undefined,
+    ...(stateId ? { stateId } : {}),
     district: district || undefined,
+    ...(districtId ? { districtId } : {}),
     village: village || undefined,
     pincode: pincode || undefined,
     cropId,

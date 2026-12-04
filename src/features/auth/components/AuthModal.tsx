@@ -11,7 +11,7 @@ import {
   ArrowRight,
   Loader2,
   ArrowLeft,
-  Info,
+  CheckCircle2,
   MapPin,
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
@@ -40,7 +40,7 @@ import {
 } from '../services/authApi';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import { setWeatherLocation } from '../../weather/store/weatherSlice';
-import { formatCoords, formatLocationLabel } from '../../weather/services/weatherApi';
+import { formatLocationLabel } from '../../weather/services/weatherApi';
 import { RegisterRequestPayload } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import LogoImage from '../../../assets/AppAssets/SiraHub.png';
@@ -157,32 +157,28 @@ const MobileStepForm = memo<MobileStepProps>(
     );
 
     return (
-      <div className="space-y-5">
+      <div className="space-y-4">
         {statusMessage && !activeError && (
-          <div
-            key="mobile-status"
-            className="flex items-start gap-2.5 text-xs font-medium text-[#113E2E] bg-[#F0F7F2] border border-[#cbe1d2] rounded-xl px-3.5 py-2.5"
-          >
-            <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#175638]" />
-            <span key={statusMessage}>{statusMessage}</span>
-          </div>
+          <p className="text-xs font-medium text-[#175638] bg-[#F0F7F2] rounded-xl px-3.5 py-2.5">
+            {statusMessage}
+          </p>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label
               htmlFor="auth-mobile-input"
-              className="block text-xs font-bold text-[#1A2821] mb-1.5"
+              className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              <span>{t('auth.mobileLabel')}</span>
+              {t('auth.mobileLabel')}
             </label>
-            <div className="flex items-center rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus-within:border-[#113E2E] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#113E2E]/15 transition overflow-hidden">
+            <div className="flex items-center rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus-within:border-[#113E2E] focus-within:bg-white transition overflow-hidden">
               <select
                 id="auth-mobile-country-code"
                 aria-label="Country code"
                 value={countryIso}
                 onChange={handleCountryCodeChange}
-                className="pl-3 pr-2 py-3 text-xs sm:text-sm font-bold text-[#113E2E] border-r border-[#d5e7db] bg-[#F0F7F2] focus:outline-none cursor-pointer shrink-0 tabular-nums notranslate"
+                className="pl-3 pr-2 py-2.5 text-xs font-semibold text-[#113E2E] border-r border-[#d5e7db] bg-[#F0F7F2] focus:outline-none cursor-pointer shrink-0 tabular-nums notranslate"
                 translate="no"
               >
                 {COUNTRY_OPTIONS.map((c) => (
@@ -202,58 +198,55 @@ const MobileStepForm = memo<MobileStepProps>(
                 onChange={handleMobileChange}
                 placeholder={
                   selectedCountry.iso === 'IN'
-                    ? 'Enter 10-digit mobile number'
+                    ? '10-digit mobile number'
                     : t('auth.mobilePlaceholder')
                 }
-                className="w-full px-3.5 py-3 bg-transparent text-sm font-semibold text-[#1A2821] placeholder:text-slate-400 focus:outline-none tabular-nums"
+                className="w-full px-3.5 py-2.5 bg-transparent text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none tabular-nums"
               />
             </div>
           </div>
 
           {activeError && (
             <p
-              key="mobile-error"
               role="alert"
-              className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
+              className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
             >
-              <span key={activeError}>{activeError}</span>
+              {activeError}
             </p>
           )}
 
           <button
             type="submit"
             disabled={sendingOtp}
-            className="w-full py-3 px-5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] disabled:opacity-60 text-white text-sm font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-2.5 px-5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] disabled:opacity-60 text-white text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
           >
             {sendingOtp ? (
-              <span key="sending" className="inline-flex items-center gap-2">
+              <>
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>{t('auth.sendingOtp')}</span>
-              </span>
+              </>
             ) : (
-              <span key="idle" className="inline-flex items-center gap-2">
+              <>
                 <span>{t('auth.sendOtp')}</span>
                 <ArrowRight className="w-4 h-4" />
-              </span>
+              </>
             )}
           </button>
         </form>
 
-        {/* Hairline Divider */}
         <div className="relative flex items-center py-0.5">
-          <div className="flex-grow border-t border-[#e1e8de]" />
-          <span className="shrink-0 mx-3 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-            <span>{t('auth.orContinueWith')}</span>
+          <div className="flex-grow border-t border-slate-100" />
+          <span className="shrink-0 mx-3 text-[11px] text-slate-400">
+            {t('auth.orContinueWith')}
           </span>
-          <div className="flex-grow border-t border-[#e1e8de]" />
+          <div className="flex-grow border-t border-slate-100" />
         </div>
 
-        {/* Static Google Login Button */}
         <div className="space-y-2">
           <button
             type="button"
             onClick={() => setGoogleNotice(true)}
-            className="w-full py-2.5 px-5 rounded-xl bg-white hover:bg-slate-50 border border-[#d5e7db] text-[#1A2821] text-sm font-semibold transition flex items-center justify-center gap-2.5 cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-2.5 cursor-pointer"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -277,17 +270,13 @@ const MobileStepForm = memo<MobileStepProps>(
           </button>
 
           {googleNotice && (
-            <p
-              key="google-notice"
-              className="text-xs text-slate-600 bg-[#F8FAF7] border border-[#e1e8de] rounded-xl px-3.5 py-2 text-center"
-            >
-              <span>{t('auth.googleComingSoon')}</span>
+            <p className="text-xs text-slate-500 text-center pt-0.5">
+              {t('auth.googleComingSoon')}
             </p>
           )}
         </div>
 
-        {/* Direct Registration Switch */}
-        <div className="pt-2 border-t border-[#e9efe7] text-center">
+        <div className="pt-2 border-t border-slate-100 text-center">
           <button
             type="button"
             onClick={() => {
@@ -297,9 +286,9 @@ const MobileStepForm = memo<MobileStepProps>(
                 countryIso
               );
             }}
-            className="text-xs font-bold text-[#175638] hover:text-[#113E2E] hover:underline cursor-pointer"
+            className="text-xs font-semibold text-[#175638] hover:underline cursor-pointer"
           >
-            <span>{t('auth.newHereRegister')}</span>
+            {t('auth.newHereRegister')}
           </button>
         </div>
       </div>
@@ -343,15 +332,15 @@ const PrimaryCropSelect = memo<PrimaryCropSelectProps>(
 
     return (
       <div>
-        <label htmlFor="reg-crop" className="block text-xs font-bold text-[#1A2821] mb-1">
-          <span>{label}</span>
+        <label htmlFor="reg-crop" className="block text-xs font-semibold text-slate-700 mb-1.5">
+          {label}
         </label>
         <select
           id="reg-crop"
           value={effectiveValue}
           disabled={disabled || (cropsLoading && crops.length === 0)}
           onChange={(e) => onChange(Number(e.target.value))}
-          className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:ring-2 focus:ring-[#113E2E]/15 focus:outline-none text-xs sm:text-sm font-medium text-[#1A2821] disabled:opacity-70"
+          className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 disabled:opacity-70"
         >
           {cropsLoading && crops.length === 0 ? (
             <option value={effectiveValue}>{loadingText}</option>
@@ -364,17 +353,14 @@ const PrimaryCropSelect = memo<PrimaryCropSelectProps>(
           )}
         </select>
         {cropsError && crops.length === 0 && (
-          <div
-            key="crop-retry"
-            className="mt-1 flex items-center justify-between gap-2 text-[11px] text-amber-800"
-          >
+          <div className="mt-1 flex items-center justify-between text-[11px] text-amber-800">
             <span>Showing default crops</span>
             <button
               type="button"
               onClick={() => dispatch(fetchCropList({ force: true }))}
-              className="font-bold text-[#113E2E] hover:underline cursor-pointer"
+              className="font-semibold text-[#113E2E] hover:underline cursor-pointer"
             >
-              <span>Retry</span>
+              Retry
             </button>
           </div>
         )}
@@ -416,6 +402,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
       return initialCountryIso || DEFAULT_COUNTRY_ISO;
     }, [initialCountryIso, initialPhone, initialRegisterData]);
 
+    const [subStep, setSubStep] = useState<1 | 2>(1);
     const [phoneCountryIso, setPhoneCountryIso] = useState(resolvedInitIso);
     const [mobileDigits, setMobileDigits] = useState(() =>
       extractNationalDigits(initialRegisterData?.mobile || initialPhone, resolvedInitIso)
@@ -488,9 +475,11 @@ const RegisterStepForm = memo<RegisterStepProps>(
     }, [initialPhone, initialCountryIso]);
 
     useEffect(() => {
-      const timer = setTimeout(() => nameInputRef.current?.focus(), 60);
-      return () => clearTimeout(timer);
-    }, []);
+      if (subStep === 1) {
+        const timer = setTimeout(() => nameInputRef.current?.focus(), 60);
+        return () => clearTimeout(timer);
+      }
+    }, [subStep]);
 
     const activeError = localError || serverError;
 
@@ -552,6 +541,24 @@ const RegisterStepForm = memo<RegisterStepProps>(
       [clearErr]
     );
 
+    const handleNextStep = useCallback(() => {
+      const cleanDigits = mobileDigits.replace(/\D/g, '');
+      if (!isValidNationalMobile(cleanDigits, phoneCountryIso)) {
+        setLocalError(
+          selectedPhoneCountry.minDigits === selectedPhoneCountry.maxDigits
+            ? `Please enter a valid ${selectedPhoneCountry.minDigits}-digit mobile number for ${selectedPhoneCountry.name}.`
+            : `Please enter a valid ${selectedPhoneCountry.minDigits}-${selectedPhoneCountry.maxDigits} digit mobile number for ${selectedPhoneCountry.name}.`
+        );
+        return;
+      }
+      if (!fullName.trim()) {
+        setLocalError('Please enter your full name.');
+        return;
+      }
+      clearErr();
+      setSubStep(2);
+    }, [clearErr, fullName, mobileDigits, phoneCountryIso, selectedPhoneCountry]);
+
     const handleUseCurrentAddress = useCallback(async () => {
       if (locatingAddress || registering) return;
       clearErr();
@@ -592,7 +599,6 @@ const RegisterStepForm = memo<RegisterStepProps>(
           pincode: normalizedPin || undefined,
         });
 
-        // Immediately persist and fetch weather telemetry for captured GPS coords
         dispatch(
           setWeatherLocation({
             latitude: detected.latitude,
@@ -623,6 +629,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
         e.preventDefault();
         const cleanDigits = mobileDigits.replace(/\D/g, '');
         if (!isValidNationalMobile(cleanDigits, phoneCountryIso)) {
+          setSubStep(1);
           setLocalError(
             selectedPhoneCountry.minDigits === selectedPhoneCountry.maxDigits
               ? `Please enter a valid ${selectedPhoneCountry.minDigits}-digit mobile number for ${selectedPhoneCountry.name}.`
@@ -631,6 +638,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
           return;
         }
         if (!fullName.trim()) {
+          setSubStep(1);
           setLocalError('Please enter your full name.');
           return;
         }
@@ -676,7 +684,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
         } else {
           if (!finalState || !finalDistrict || !finalVillage) {
             setLocalError(
-              'Please enter your state, district, and village, or tap "Use my current location".'
+              'Please enter your state, district, and village, or use your current location.'
             );
             return;
           }
@@ -731,234 +739,262 @@ const RegisterStepForm = memo<RegisterStepProps>(
     );
 
     return (
-      <form onSubmit={handleSubmit} className="space-y-3.5">
-        {statusMessage && !activeError && (
-          <div
-            key="reg-status"
-            className="flex items-start gap-2.5 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5"
-          >
-            <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-            <span key={statusMessage}>{statusMessage}</span>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Clean 2-Step Progress Indicator */}
+        <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setSubStep(1)}
+              className={`font-semibold cursor-pointer ${
+                subStep === 1 ? 'text-[#113E2E]' : 'text-slate-400 hover:text-slate-600'
+              }`}
+            >
+              1. Account
+            </button>
+            <span className="text-slate-300">/</span>
+            <span className={subStep === 2 ? 'font-semibold text-[#113E2E]' : 'text-slate-400'}>
+              2. Farm Location
+            </span>
           </div>
+          <span className="text-[11px] text-slate-400 tabular-nums">Step {subStep} of 2</span>
+        </div>
+
+        {statusMessage && !activeError && (
+          <p className="text-xs font-medium text-amber-900 bg-amber-50 rounded-xl px-3.5 py-2.5">
+            {statusMessage}
+          </p>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* Mobile Number with Country Code Selector */}
-          <div className="sm:col-span-2">
-            <label htmlFor="reg-mobile" className="block text-xs font-bold text-[#1A2821] mb-1">
-              <span>{t('auth.mobileLabel')}</span>
-            </label>
-            <div className="flex items-center rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus-within:border-[#113E2E] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#113E2E]/15 transition overflow-hidden">
-              <select
-                id="reg-mobile-country-code"
-                aria-label="Registration country code"
-                value={phoneCountryIso}
-                onChange={handlePhoneCountryChange}
-                className="pl-2.5 pr-1.5 py-2.5 text-xs font-bold text-[#113E2E] border-r border-[#d5e7db] bg-[#F0F7F2] focus:outline-none cursor-pointer shrink-0 tabular-nums notranslate"
-                translate="no"
-              >
-                {COUNTRY_OPTIONS.map((c) => (
-                  <option key={c.iso} value={c.iso}>
-                    {`${c.iso} (${c.dialCode})`}
-                  </option>
-                ))}
-              </select>
+        {subStep === 1 ? (
+          <div className="space-y-3.5">
+            <div>
+              <label htmlFor="reg-fullname" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {t('auth.fullNameLabel')}
+              </label>
               <input
-                id="reg-mobile"
-                type="tel"
-                inputMode="numeric"
-                maxLength={selectedPhoneCountry.maxDigits + 4}
-                value={mobileDigits}
-                onChange={handleRegMobileChange}
-                placeholder={isIndiaSelected ? '9553737309' : 'Mobile number'}
-                className="w-full px-3 py-2.5 bg-transparent text-xs sm:text-sm font-semibold text-[#1A2821] placeholder:text-slate-400 focus:outline-none tabular-nums"
+                ref={nameInputRef}
+                id="reg-fullname"
+                type="text"
+                value={fullName}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  clearErr();
+                }}
+                placeholder={t('auth.fullNamePlaceholder')}
+                className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
               />
             </div>
-          </div>
 
-          {/* Full Name */}
-          <div>
-            <label htmlFor="reg-fullname" className="block text-xs font-bold text-[#1A2821] mb-1">
-              <span>{t('auth.fullNameLabel')}</span>
-            </label>
-            <input
-              ref={nameInputRef}
-              id="reg-fullname"
-              type="text"
-              value={fullName}
-              onChange={(e) => {
-                setFullName(e.target.value);
-                clearErr();
-              }}
-              placeholder={t('auth.fullNamePlaceholder')}
-              className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:ring-2 focus:ring-[#113E2E]/15 focus:outline-none text-xs sm:text-sm font-medium text-[#1A2821]"
+            <div>
+              <label htmlFor="reg-mobile" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {t('auth.mobileLabel')}
+              </label>
+              <div className="flex items-center rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus-within:border-[#113E2E] focus-within:bg-white transition overflow-hidden">
+                <select
+                  id="reg-mobile-country-code"
+                  aria-label="Registration country code"
+                  value={phoneCountryIso}
+                  onChange={handlePhoneCountryChange}
+                  className="pl-2.5 pr-1.5 py-2.5 text-xs font-semibold text-[#113E2E] border-r border-[#d5e7db] bg-[#F0F7F2] focus:outline-none cursor-pointer shrink-0 tabular-nums notranslate"
+                  translate="no"
+                >
+                  {COUNTRY_OPTIONS.map((c) => (
+                    <option key={c.iso} value={c.iso}>
+                      {`${c.iso} (${c.dialCode})`}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  id="reg-mobile"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={selectedPhoneCountry.maxDigits + 4}
+                  value={mobileDigits}
+                  onChange={handleRegMobileChange}
+                  placeholder={isIndiaSelected ? '10-digit mobile number' : 'Mobile number'}
+                  className="w-full px-3 py-2.5 bg-transparent text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none tabular-nums"
+                />
+              </div>
+            </div>
+
+            <PrimaryCropSelect
+              value={cropId}
+              disabled={registering}
+              onChange={handleCropChange}
+              label={t('auth.cropLabel')}
+              loadingText={t('auth.loadingCrops')}
             />
+
+            {activeError && (
+              <p
+                role="alert"
+                className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
+              >
+                {activeError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={handleNextStep}
+              className="w-full py-2.5 px-5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] text-white text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>Continue to Location</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
-
-          {/* Primary Crop (Dynamic API via Redux) */}
-          <PrimaryCropSelect
-            value={cropId}
-            disabled={registering}
-            onChange={handleCropChange}
-            label={t('auth.cropLabel')}
-            loadingText={t('auth.loadingCrops')}
-          />
-
-          {/* Use Current Address CTA before Farm Address Fields */}
-          <div className="sm:col-span-2 pt-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#1A2821]">
-                <span>{t('auth.farmAddressLabel')}</span>
+        ) : (
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">
+                {t('auth.farmAddressLabel')}
               </span>
               <button
                 type="button"
                 onClick={handleUseCurrentAddress}
                 disabled={locatingAddress || registering}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F0F7F2] hover:bg-[#e1efe6] border border-[#cbe1d2] text-xs font-bold text-[#113E2E] transition disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F0F7F2] hover:bg-[#e1efe6] text-xs font-semibold text-[#113E2E] transition disabled:opacity-60 cursor-pointer"
               >
                 {locatingAddress ? (
-                  <span key="locating" className="inline-flex items-center gap-1.5">
+                  <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#175638]" />
                     <span>{t('auth.detectingAddress')}</span>
-                  </span>
+                  </>
                 ) : (
-                  <span key="locate-idle" className="inline-flex items-center gap-1.5">
+                  <>
                     <MapPin className="w-3.5 h-3.5 text-[#175638]" />
                     <span>{t('auth.useCurrentAddress')}</span>
-                  </span>
+                  </>
                 )}
               </button>
             </div>
+
             {(locationFeedback || capturedCoords) && !activeError && (
-              <div
-                key="gps-captured"
-                className="mt-1.5 text-[11px] font-medium text-[#175638] bg-[#F0F7F2] border border-[#cbe1d2] rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
-              >
-                <span key={locationFeedback || 'captured'}>
-                  {locationFeedback || t('auth.addressDetected')}
-                </span>
-                {capturedCoords && (
-                  <span
-                    className="font-mono text-[10px] font-bold text-[#113E2E] tabular-nums notranslate"
-                    translate="no"
-                  >
-                    {formatCoords(capturedCoords.latitude, capturedCoords.longitude)}
-                  </span>
-                )}
-              </div>
+              <p className="text-xs font-medium text-[#175638] flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{locationFeedback || t('auth.addressDetected')}</span>
+              </p>
             )}
-            <p className="mt-1 text-[11px] text-slate-500">
-              <span>Enter address fields below or use current location only to set weather coordinates.</span>
-            </p>
-          </div>
 
-          {/* State */}
-          <div>
-            <label htmlFor="reg-state" className="block text-xs font-bold text-[#1A2821] mb-1">
-              <span>{t('auth.stateLabel')}</span>
-            </label>
-            <input
-              id="reg-state"
-              type="text"
-              value={stateName}
-              onChange={(e) => {
-                setStateName(e.target.value);
-                clearErr();
-              }}
-              placeholder={isIndiaSelected ? 'Telangana' : 'State / Province'}
-              className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:ring-2 focus:ring-[#113E2E]/15 focus:outline-none text-xs sm:text-sm font-medium text-[#1A2821]"
-            />
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="reg-state" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('auth.stateLabel')}
+                </label>
+                <input
+                  id="reg-state"
+                  type="text"
+                  value={stateName}
+                  onChange={(e) => {
+                    setStateName(e.target.value);
+                    clearErr();
+                  }}
+                  placeholder={isIndiaSelected ? 'Telangana' : 'State / Province'}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
+                />
+              </div>
 
-          {/* District */}
-          <div>
-            <label htmlFor="reg-district" className="block text-xs font-bold text-[#1A2821] mb-1">
-              <span>{t('auth.districtLabel')}</span>
-            </label>
-            <input
-              id="reg-district"
-              type="text"
-              value={district}
-              onChange={(e) => {
-                setDistrict(e.target.value);
-                clearErr();
-              }}
-              placeholder={isIndiaSelected ? 'Hyderabad' : 'District / County'}
-              className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:ring-2 focus:ring-[#113E2E]/15 focus:outline-none text-xs sm:text-sm font-medium text-[#1A2821]"
-            />
-          </div>
+              <div>
+                <label htmlFor="reg-district" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('auth.districtLabel')}
+                </label>
+                <input
+                  id="reg-district"
+                  type="text"
+                  value={district}
+                  onChange={(e) => {
+                    setDistrict(e.target.value);
+                    clearErr();
+                  }}
+                  placeholder={isIndiaSelected ? 'Hyderabad' : 'District / County'}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
+                />
+              </div>
 
-          {/* Village */}
-          <div>
-            <label htmlFor="reg-village" className="block text-xs font-bold text-[#1A2821] mb-1">
-              <span>{t('auth.villageLabel')}</span>
-            </label>
-            <input
-              id="reg-village"
-              type="text"
-              value={village}
-              onChange={(e) => {
-                setVillage(e.target.value);
-                clearErr();
-              }}
-              placeholder={isIndiaSelected ? 'Madhapur' : 'City / Village'}
-              className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:ring-2 focus:ring-[#113E2E]/15 focus:outline-none text-xs sm:text-sm font-medium text-[#1A2821]"
-            />
-          </div>
+              <div>
+                <label htmlFor="reg-village" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('auth.villageLabel')}
+                </label>
+                <input
+                  id="reg-village"
+                  type="text"
+                  value={village}
+                  onChange={(e) => {
+                    setVillage(e.target.value);
+                    clearErr();
+                  }}
+                  placeholder={isIndiaSelected ? 'Madhapur' : 'City / Village'}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
+                />
+              </div>
 
-          {/* Pincode / Postal Code */}
-          <div>
-            <label htmlFor="reg-pincode" className="block text-xs font-bold text-[#1A2821] mb-1">
-              <span>{t('auth.pincodeLabel')}</span>
-            </label>
-            <input
-              id="reg-pincode"
-              type="text"
-              inputMode={isIndiaSelected ? 'numeric' : 'text'}
-              maxLength={isIndiaSelected ? 6 : 10}
-              value={pincode}
-              onChange={(e) => {
-                const val = isIndiaSelected
-                  ? e.target.value.replace(/\D/g, '').slice(0, 6)
-                  : e.target.value.slice(0, 10);
-                setPincode(val);
-                clearErr();
-              }}
-              placeholder={isIndiaSelected ? '500081' : 'Postal code'}
-              className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:ring-2 focus:ring-[#113E2E]/15 focus:outline-none text-xs sm:text-sm font-medium text-[#1A2821] tabular-nums"
-            />
-          </div>
-        </div>
+              <div>
+                <label htmlFor="reg-pincode" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('auth.pincodeLabel')}
+                </label>
+                <input
+                  id="reg-pincode"
+                  type="text"
+                  inputMode={isIndiaSelected ? 'numeric' : 'text'}
+                  maxLength={isIndiaSelected ? 6 : 10}
+                  value={pincode}
+                  onChange={(e) => {
+                    const val = isIndiaSelected
+                      ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                      : e.target.value.slice(0, 10);
+                    setPincode(val);
+                    clearErr();
+                  }}
+                  placeholder={isIndiaSelected ? '500081' : 'Postal code'}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900 tabular-nums"
+                />
+              </div>
+            </div>
 
-        {activeError && (
-          <p
-            key="reg-error"
-            role="alert"
-            className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
-          >
-            <span key={activeError}>{activeError}</span>
-          </p>
+            {activeError && (
+              <p
+                role="alert"
+                className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
+              >
+                {activeError}
+              </p>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  clearErr();
+                  setSubStep(1);
+                }}
+                disabled={registering}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition cursor-pointer"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={registering}
+                className="flex-1 py-2.5 px-5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] disabled:opacity-60 text-white text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {registering ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{t('auth.registering')}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{t('auth.createAccountAndSendOtp')}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         )}
 
-        <button
-          type="submit"
-          disabled={registering}
-          className="w-full py-3 px-5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] disabled:opacity-60 text-white text-sm font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
-        >
-          {registering ? (
-            <span key="registering" className="inline-flex items-center gap-2">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{t('auth.registering')}</span>
-            </span>
-          ) : (
-            <span key="register-idle" className="inline-flex items-center gap-2">
-              <span>{t('auth.createAccountAndSendOtp')}</span>
-              <ArrowRight className="w-4 h-4" />
-            </span>
-          )}
-        </button>
-
-        <div className="pt-2 border-t border-[#e9efe7] text-center">
+        <div className="pt-2 border-t border-slate-100 text-center">
           <button
             type="button"
             onClick={() => {
@@ -968,9 +1004,9 @@ const RegisterStepForm = memo<RegisterStepProps>(
                 phoneCountryIso
               );
             }}
-            className="text-xs font-bold text-[#175638] hover:text-[#113E2E] hover:underline cursor-pointer"
+            className="text-xs font-semibold text-[#175638] hover:underline cursor-pointer"
           >
-            <span>{t('auth.alreadyHaveAccount')}</span>
+            {t('auth.alreadyHaveAccount')}
           </button>
         </div>
       </form>
@@ -1018,7 +1054,6 @@ const OtpStepForm = memo<OtpStepProps>(
       return () => clearTimeout(timer);
     }, [pendingPhone]);
 
-    // Timer stays isolated inside OtpStepForm so parent modal/app never re-render per second
     useEffect(() => {
       if (resendSeconds <= 0) return;
       const timer = setInterval(() => {
@@ -1193,31 +1228,23 @@ const OtpStepForm = memo<OtpStepProps>(
                 })
               )
             }
-            className="inline-flex items-center gap-1 font-bold text-[#113E2E] hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1 font-semibold text-[#113E2E] hover:underline cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>{t('auth.changeNumber')}</span>
           </button>
-          <span
-            className="font-semibold text-slate-500 tabular-nums notranslate"
-            translate="no"
-          >
+          <span className="text-slate-500 tabular-nums notranslate" translate="no">
             {formatPhoneForDisplay(pendingPhone, pendingCountryIso)}
           </span>
         </div>
 
         {statusMessage && !activeError && (
-          <div
-            key="otp-status"
-            className="flex items-start gap-2 text-xs font-medium text-[#113E2E] bg-[#F0F7F2] border border-[#cbe1d2] rounded-xl px-3.5 py-2.5"
-          >
-            <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#175638]" />
-            <span key={statusMessage}>{statusMessage}</span>
-          </div>
+          <p className="text-xs font-medium text-[#175638] bg-[#F0F7F2] rounded-xl px-3.5 py-2.5">
+            {statusMessage}
+          </p>
         )}
 
-        {/* 6-digit OTP Boxes */}
-        <div className="grid grid-cols-6 gap-2 sm:gap-2.5 notranslate" translate="no">
+        <div className="grid grid-cols-6 gap-2 notranslate" translate="no">
           {otpDigits.map((digit, index) => (
             <input
               key={index}
@@ -1233,60 +1260,54 @@ const OtpStepForm = memo<OtpStepProps>(
               onKeyDown={(e) => handleOtpKeyDown(index, e)}
               onPaste={handleOtpPaste}
               aria-label={`OTP digit ${index + 1}`}
-              className="w-full h-12 sm:h-13 text-center text-lg font-bold text-[#113E2E] bg-[#F8FAF7] border border-[#d5e7db] rounded-xl focus:bg-white focus:border-[#113E2E] focus:ring-2 focus:ring-[#113E2E]/15 focus:outline-none transition tabular-nums"
+              className="w-full h-12 text-center text-lg font-bold text-[#113E2E] bg-[#F8FAF7] border border-[#d5e7db] rounded-xl focus:bg-white focus:border-[#113E2E] focus:outline-none transition tabular-nums"
             />
           ))}
         </div>
 
         {activeError && (
           <p
-            key="otp-error"
             role="alert"
-            className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
+            className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
           >
-            <span key={activeError}>{activeError}</span>
+            {activeError}
           </p>
         )}
 
         <button
           type="submit"
           disabled={verifyingOtp || otpDigits.join('').length !== 6}
-          className="w-full py-3 px-5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] disabled:opacity-60 text-white text-sm font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full py-2.5 px-5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] disabled:opacity-60 text-white text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
         >
           {verifyingOtp ? (
-            <span key="verifying" className="inline-flex items-center gap-2">
+            <>
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>{t('auth.verifyingOtp')}</span>
-            </span>
+            </>
           ) : (
-            <span key="verify-idle" className="inline-flex items-center gap-2">
+            <>
               <span>{t('auth.verifyAndLogin')}</span>
               <ArrowRight className="w-4 h-4" />
-            </span>
+            </>
           )}
         </button>
 
         <div className="flex items-center justify-center pt-1 text-xs text-slate-500">
           {resendSeconds > 0 ? (
-            <span key="countdown" className="tabular-nums inline-flex items-center gap-1">
-              <span>{t('auth.resendIn')}</span>
+            <span className="tabular-nums">
+              {t('auth.resendIn')}{' '}
               <strong className="text-[#113E2E] notranslate" translate="no">
                 {resendSeconds}s
               </strong>
             </span>
           ) : (
             <button
-              key="resend-btn"
               type="button"
               onClick={handleResend}
               disabled={resending}
-              className="font-bold text-[#113E2E] hover:underline cursor-pointer"
+              className="font-semibold text-[#113E2E] hover:underline cursor-pointer"
             >
-              {resending ? (
-                <span key="resending">{t('auth.sendingOtp')}</span>
-              ) : (
-                <span key="resend-label">{t('auth.resendOtp')}</span>
-              )}
+              {resending ? t('auth.sendingOtp') : t('auth.resendOtp')}
             </button>
           )}
         </div>
@@ -1343,45 +1364,33 @@ export const AuthModal: React.FC = memo(() => {
       aria-modal="true"
       aria-labelledby="auth-modal-title"
       onClick={handleClose}
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`bg-white rounded-3xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-[#d5e7db] transition-all ${
-          authStep === 'register' ? 'max-w-lg' : 'max-w-md'
-        }`}
+        className="bg-white rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-[#dce7de]"
       >
-        {/* Top Header */}
-        <div className="bg-[#113E2E] text-white px-6 py-5 flex items-start justify-between gap-4 shrink-0">
-          <div key={`header-${authStep}`} className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 overflow-hidden">
+        {/* Clean Light Modal Header */}
+        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#f0f7f2] border border-[#d5e7db] flex items-center justify-center shrink-0 overflow-hidden">
               {authStep === 'mobile' && (
-                <img
-                  src={LogoImage}
-                  alt="SiraHub"
-                  className="w-full h-full object-cover scale-[1.04]"
-                />
+                <img src={LogoImage} alt="SiraHub" className="w-full h-full object-cover" />
               )}
-              {authStep === 'register' && <UserPlus className="w-5 h-5 text-[#E5B54F]" />}
-              {authStep === 'otp' && <ShieldCheck className="w-5 h-5 text-[#E5B54F]" />}
+              {authStep === 'register' && <UserPlus className="w-4 h-4 text-[#113E2E]" />}
+              {authStep === 'otp' && <ShieldCheck className="w-4 h-4 text-[#113E2E]" />}
             </div>
-            <div>
-              <h2 id="auth-modal-title" className="text-lg font-bold font-serif leading-tight">
-                {authStep === 'mobile' && <span>{t('auth.loginTitle')}</span>}
-                {authStep === 'register' && <span>{t('auth.registerTitle')}</span>}
-                {authStep === 'otp' && <span>{t('auth.verifyTitle')}</span>}
+            <div className="min-w-0">
+              <h2 id="auth-modal-title" className="text-base font-bold font-serif text-[#113E2E] leading-tight">
+                {authStep === 'mobile' && t('auth.loginTitle')}
+                {authStep === 'register' && t('auth.registerTitle')}
+                {authStep === 'otp' && t('auth.verifyTitle')}
               </h2>
-              <p className="text-xs text-emerald-200/90 mt-0.5 leading-snug">
-                {authStep === 'mobile' && <span>{t('auth.loginSubtitle')}</span>}
-                {authStep === 'register' && <span>{t('auth.registerSubtitle')}</span>}
-                {authStep === 'otp' && (
-                  <span className="inline-flex flex-wrap items-center gap-1">
-                    <span>{t('auth.otpSentTo')}</span>
-                    <span className="notranslate tabular-nums" translate="no">
-                      {formatPhoneForDisplay(pendingPhone, pendingCountryIso)}
-                    </span>
-                  </span>
-                )}
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                {authStep === 'mobile' && t('auth.loginSubtitle')}
+                {authStep === 'register' && t('auth.registerSubtitle')}
+                {authStep === 'otp' &&
+                  `${t('auth.otpSentTo')} ${formatPhoneForDisplay(pendingPhone, pendingCountryIso)}`}
               </p>
             </div>
           </div>
@@ -1389,15 +1398,14 @@ export const AuthModal: React.FC = memo(() => {
           <button
             type="button"
             onClick={handleClose}
-            className="p-1.5 rounded-full hover:bg-white/15 text-white/80 hover:text-white transition"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
             aria-label="Close sign in dialog"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Body */}
-        <div key={`body-${authStep}`} className="p-6 overflow-y-auto">
+        <div className="p-6 overflow-y-auto">
           {authStep === 'mobile' && (
             <MobileStepForm
               initialPhone={pendingPhone}

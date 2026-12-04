@@ -16,6 +16,7 @@ export {
   registerUser,
   saveUserProfile,
   selectAuthModalUi,
+  selectAuthToken,
   selectAuthUser,
   selectCropOptionsUi,
   selectIsAuthenticated,
