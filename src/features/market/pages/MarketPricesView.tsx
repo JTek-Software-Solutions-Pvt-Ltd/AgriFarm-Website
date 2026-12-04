@@ -2,7 +2,6 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActiveTab, NearestMandiRecord, NearestMandisSearchType } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
