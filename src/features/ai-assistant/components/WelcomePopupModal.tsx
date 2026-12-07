@@ -26,7 +26,7 @@ import {
   getWelcomeSeenDate,
   markWelcomeSeenToday,
 } from '../services/welcomeApi';
-// import LogoImage from '../../../assets/App_Assets/SiraHub.png';
+import LogoImage from '../../../assets/Sira_hub.png';
 
 interface WelcomePopupModalProps {
   onOpenAiChat?: (sessionId?: string | null, welcomeMessage?: string | null) => void;
@@ -346,7 +346,7 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-11 h-11 rounded-2xl border border-white/25 flex items-center justify-center shrink-0 overflow-hidden shadow-xs">
                 <img
-                  // src={LogoImage}
+                  src={LogoImage}
                   alt="SiraHub"
                   className="w-full h-full object-cover scale-[1.04]"
                 />

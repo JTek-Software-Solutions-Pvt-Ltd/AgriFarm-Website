@@ -7,7 +7,7 @@ import React, { memo, useState } from "react";
 import { ActiveTab, Language } from "../types";
 import { useTranslation } from "../i18n";
 import UserIcon from "../assets/account.png";
-// import LogoImage from "../../assets/App_Assets/SiraHub.png";
+import LogoImage from "../../assets/Sira_hub.png";
 import { useAppDispatch, useAppSelector } from "../../app/store/hooks";
 import {
   logout,
@@ -84,7 +84,7 @@ export const Header: React.FC<HeaderProps> = memo(
                 aria-label={t("common.appName")}
               >
                 <img
-                  // src={LogoImage}
+                  src={LogoImage}
                   alt={t("common.appName")}
                   className="w-full h-full object-cover scale-[1.04]"
                 />

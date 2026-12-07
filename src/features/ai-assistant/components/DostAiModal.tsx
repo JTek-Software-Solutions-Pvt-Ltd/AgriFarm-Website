@@ -34,7 +34,7 @@ import {
   sendAiChatMessageApi,
 } from '../services/chatApi';
 import { ChatHistorySidebar } from './ChatHistorySidebar';
-// import LogoImage from '../../../assets/App_Assets/SiraHub.png';
+import LogoImage from '../../../assets/Sira_hub.png';
 
 interface DostAiModalProps {
   isOpen: boolean;
@@ -673,7 +673,7 @@ export const DostAiModal: React.FC<DostAiModalProps> = ({
 
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#16c216] border border-white/25 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
               <img
-                // src={LogoImage}
+                src={LogoImage}
                 alt="SiraHub"
                 className="w-full h-full object-cover scale-[1.04]"
               />
