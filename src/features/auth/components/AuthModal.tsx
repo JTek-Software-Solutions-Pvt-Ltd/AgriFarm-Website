@@ -43,7 +43,7 @@ import { setWeatherLocation } from '../../weather/store/weatherSlice';
 import { formatLocationLabel } from '../../weather/services/weatherApi';
 import { RegisterRequestPayload } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
-import LogoImage from '../../../assets/App_Assets/SiraHub.png';
+// import LogoImage from '../../../assets/App_Assets/SiraHub.png';
 
 interface MobileStepProps {
   initialPhone: string;
@@ -1375,7 +1375,7 @@ export const AuthModal: React.FC = memo(() => {
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#f0f7f2] border border-[#d5e7db] flex items-center justify-center shrink-0 overflow-hidden">
               {authStep === 'mobile' && (
-                <img src={LogoImage} alt="SiraHub" className="w-full h-full object-cover" />
+                // <img src={LogoImage} alt="SiraHub" className="w-full h-full object-cover" />
               )}
               {authStep === 'register' && <UserPlus className="w-4 h-4 text-[#113E2E]" />}
               {authStep === 'otp' && <ShieldCheck className="w-4 h-4 text-[#113E2E]" />}
