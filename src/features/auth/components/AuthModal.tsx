@@ -1376,6 +1376,7 @@ export const AuthModal: React.FC = memo(() => {
             <div className="w-9 h-9 rounded-xl bg-[#f0f7f2] border border-[#d5e7db] flex items-center justify-center shrink-0 overflow-hidden">
               {authStep === 'mobile' && (
                 // <img src={LogoImage} alt="SiraHub" className="w-full h-full object-cover" />
+                <img alt="SiraHub" className="w-full h-full object-cover" />
               )}
               {authStep === 'register' && <UserPlus className="w-4 h-4 text-[#113E2E]" />}
               {authStep === 'otp' && <ShieldCheck className="w-4 h-4 text-[#113E2E]" />}
