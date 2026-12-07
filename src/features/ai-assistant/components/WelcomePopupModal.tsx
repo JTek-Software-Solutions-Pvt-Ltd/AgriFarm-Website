@@ -26,7 +26,7 @@ import {
   getWelcomeSeenDate,
   markWelcomeSeenToday,
 } from '../services/welcomeApi';
-import LogoImage from '../../../assets/AppAssets/SiraHub.png';
+import LogoImage from '../../../assets/App_Assets/SiraHub.png';
 
 interface WelcomePopupModalProps {
   onOpenAiChat?: (sessionId?: string | null, welcomeMessage?: string | null) => void;

@@ -34,7 +34,7 @@ import {
   sendAiChatMessageApi,
 } from '../services/chatApi';
 import { ChatHistorySidebar } from './ChatHistorySidebar';
-import LogoImage from '../../../assets/AppAssets/SiraHub.png';
+import LogoImage from '../../../assets/App_Assets/SiraHub.png';
 
 interface DostAiModalProps {
   isOpen: boolean;

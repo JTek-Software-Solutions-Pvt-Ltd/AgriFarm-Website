@@ -7,7 +7,7 @@ import React, { memo, useState } from "react";
 import { ActiveTab, Language } from "../types";
 import { useTranslation } from "../i18n";
 import UserIcon from "../assets/account.png";
-import LogoImage from "../../assets/AppAssets/SiraHub.png";
+import LogoImage from "../../assets/App_Assets/SiraHub.png";
 import { useAppDispatch, useAppSelector } from "../../app/store/hooks";
 import {
   logout,

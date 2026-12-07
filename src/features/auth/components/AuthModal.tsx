@@ -43,7 +43,7 @@ import { setWeatherLocation } from '../../weather/store/weatherSlice';
 import { formatLocationLabel } from '../../weather/services/weatherApi';
 import { RegisterRequestPayload } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
-import LogoImage from '../../../assets/AppAssets/SiraHub.png';
+import LogoImage from '../../../assets/App_Assets/SiraHub.png';
 
 interface MobileStepProps {
   initialPhone: string;
