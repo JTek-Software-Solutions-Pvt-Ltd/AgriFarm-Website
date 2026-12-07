@@ -485,7 +485,8 @@ export const ALL_LANGUAGES: LanguageOption[] = [
   },
 ];
 
-export const DEFAULT_LANGUAGE = ALL_LANGUAGES[0]; // Telugu or English
+export const DEFAULT_LANGUAGE =
+  ALL_LANGUAGES.find((l) => l.code === 'en') || ALL_LANGUAGES[0];
 
 export function findLanguage(code: string): LanguageOption {
   const normalized = code.toLowerCase();

@@ -1,31 +1,36 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActiveTab } from '../../../shared/types';
-import { MANDI_ITEMS, NEARBY_ARBITRAGE, CORPORATE_TENDERS } from '../../../shared/data/mockData';
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActiveTab, NearestMandiRecord, NearestMandisSearchType } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import { setActiveTab as setActiveTabAction } from '../../../app/store/uiSlice';
 import {
+  REGISTRATION_CROP_OPTIONS,
+  decodeJwtPayload,
+  fetchCropList,
   maskPhoneNumber,
   openAuthModal,
+  resolveNumericUserId,
+  selectAuthToken,
   selectAuthUser,
+  selectCropOptionsUi,
   selectIsAuthenticated,
 } from '../../auth';
 import { selectWeatherUi } from '../../weather';
-import { formatLiveClockTime, formatShortDateOffset, useLiveNow } from '../../../shared/utils/dateTime';
+import { fetchNearestMandisApi } from '../services/mandiApi';
 import {
-  Download,
+  AlertCircle,
   BellRing,
-  TrendingUp,
-  MapPin,
-  Calendar,
-  Sparkles,
   CheckCircle2,
-  Phone,
-  Flame,
-  Wheat,
-  Sprout,
-  X,
   LogIn,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  X,
 } from 'lucide-react';
 
 interface MarketPricesViewProps {
@@ -34,6 +39,18 @@ interface MarketPricesViewProps {
   onOpenAiChat?: () => void;
   onOpenDostAi?: () => void;
 }
+
+const DEFAULT_MANDI_CROP_ID = 165; // Paddy(Basmati)
+const FREIGHT_COST_PER_KM_QTL = 1.8;
+
+const QUICK_CROPS = [
+  { id: 165, label: 'Paddy (Basmati)' },
+  { id: 21, label: 'Brinjal' },
+  { id: 124, label: 'Rice' },
+  { id: 158, label: 'Maize' },
+  { id: 70, label: 'Groundnut' },
+  { id: 49, label: 'Dry Chillies' },
+];
 
 export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   setActiveTab,
@@ -45,39 +62,268 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
+  const token = useAppSelector(selectAuthToken);
+  const { crops, cropsLoading, cropsLoaded, cropsError } = useAppSelector(selectCropOptionsUi);
   const { location } = useAppSelector(selectWeatherUi);
-  const now = useLiveNow();
 
   const triggerAi = onOpenDostAi || onOpenAiChat || (() => {});
-  const navigate = setActiveTab || onNavigateTab || ((tab: ActiveTab) => dispatch(setActiveTabAction(tab)));
+  const navigate =
+    setActiveTab || onNavigateTab || ((tab: ActiveTab) => dispatch(setActiveTabAction(tab)));
 
-  const activeDistrict = useMemo(
-    () => location.district || user?.district || location.label.split(',')[0].trim() || 'Guntur',
-    [location.district, location.label, user?.district]
+  useEffect(() => {
+    if (!cropsLoaded && !cropsLoading && !cropsError) {
+      dispatch(fetchCropList());
+    }
+  }, [dispatch, cropsLoaded, cropsLoading, cropsError]);
+
+  const decodedJwt = useMemo(() => (token ? decodeJwtPayload(token) : null), [token]);
+  const resolvedAuthUserId = useMemo(() => {
+    const raw = resolveNumericUserId(user, decodedJwt);
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
+  }, [decodedJwt, user]);
+  const dynamicUserId = resolvedAuthUserId ?? 3;
+  const isUsingAccountUserId = isAuthenticated && resolvedAuthUserId !== null;
+
+  const userDefaultStateName = useMemo(
+    () => (user?.state || location.state || '').trim(),
+    [location.state, user?.state]
+  );
+  const userDefaultDistrictName = useMemo(
+    () => (user?.district || location.district || '').trim(),
+    [location.district, user?.district]
   );
 
-  const mandiOptions = useMemo(() => {
-    const base = [
-      `${activeDistrict} Mandi Yard`,
-      'Duggirala Turmeric Yard',
-      'Tenali Market Yard',
-      'Vijayawada Wholesale Hub',
-      'Khammam Grain Mandi',
-    ];
-    return Array.from(new Set(base));
-  }, [activeDistrict]);
+  const cropOptions = useMemo(() => {
+    const base = crops.length > 0 ? crops : REGISTRATION_CROP_OPTIONS;
+    const extra: { id: number; label: string }[] = [];
+    if (user?.cropId && !base.some((c) => c.id === user.cropId)) {
+      extra.push({ id: user.cropId, label: user.primaryCrop || `Crop #${user.cropId}` });
+    }
+    if (!base.some((c) => c.id === DEFAULT_MANDI_CROP_ID)) {
+      extra.push({ id: DEFAULT_MANDI_CROP_ID, label: 'Paddy(Basmati)' });
+    }
+    return extra.length > 0 ? [...extra, ...base] : base;
+  }, [crops, user?.cropId, user?.primaryCrop]);
 
-  const [selectedMandi, setSelectedMandi] = useState(() => `${activeDistrict} Mandi Yard`);
-  const [selectedCrop, setSelectedCrop] = useState('Paddy Basmati 1509');
-  const [selectedWindow, setSelectedWindow] = useState('Live Today');
-  const [chartMode, setChartMode] = useState<'both' | 'past' | 'forecast'>('both');
+  const [selectedCropId, setSelectedCropId] = useState<number>(() =>
+    user?.cropId && user.cropId > 0 ? user.cropId : DEFAULT_MANDI_CROP_ID
+  );
+  const hasManualCropSelectionRef = useRef(false);
+
+  const [hasManualLocation, setHasManualLocation] = useState(false);
+  const [selectedStateId, setSelectedStateId] = useState<number | undefined>(() => user?.stateId);
+  const [selectedDistrictId, setSelectedDistrictId] = useState<number | undefined>(
+    () => user?.districtId
+  );
+
+  useEffect(() => {
+    if (!hasManualCropSelectionRef.current && user?.cropId && user.cropId > 0) {
+      setSelectedCropId(user.cropId);
+    }
+  }, [user?.cropId]);
+
+  useEffect(() => {
+    if (!hasManualLocation) {
+      setSelectedStateId(user?.stateId);
+      setSelectedDistrictId(user?.districtId);
+    }
+  }, [hasManualLocation, user?.districtId, user?.stateId]);
+
+  const [nearestMandis, setNearestMandis] = useState<NearestMandiRecord[]>([]);
+  const [searchType, setSearchType] = useState<NearestMandisSearchType>('nearest');
+  const [mandiMessage, setMandiMessage] = useState<string>('');
+  const [mandisLoading, setMandisLoading] = useState<boolean>(false);
+  const [mandisError, setMandisError] = useState<string | null>(null);
+  const [mandisNotFound, setMandisNotFound] = useState<boolean>(false);
+  const [refreshTick, setRefreshTick] = useState<number>(0);
+
+  const [knownStates, setKnownStates] = useState<Map<number, string>>(() => new Map());
+  const [knownDistricts, setKnownDistricts] = useState<
+    Map<number, { name: string; stateId: number }>
+  >(() => new Map());
+
+  const effectiveStateId = hasManualLocation ? selectedStateId : user?.stateId;
+  const effectiveDistrictId = hasManualLocation ? selectedDistrictId : user?.districtId;
+
+  const effectiveStateName = useMemo(() => {
+    if (effectiveStateId && knownStates.has(effectiveStateId)) {
+      return knownStates.get(effectiveStateId)!;
+    }
+    return hasManualLocation ? undefined : userDefaultStateName || undefined;
+  }, [effectiveStateId, hasManualLocation, knownStates, userDefaultStateName]);
+
+  const effectiveDistrictName = useMemo(() => {
+    if (effectiveDistrictId && knownDistricts.has(effectiveDistrictId)) {
+      return knownDistricts.get(effectiveDistrictId)!.name;
+    }
+    return hasManualLocation ? undefined : userDefaultDistrictName || undefined;
+  }, [effectiveDistrictId, hasManualLocation, knownDistricts, userDefaultDistrictName]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setMandisLoading(true);
+    setMandisError(null);
+    setMandisNotFound(false);
+
+    fetchNearestMandisApi(
+      {
+        userId: dynamicUserId,
+        cropId: selectedCropId,
+        ...(effectiveStateId ? { stateId: effectiveStateId } : {}),
+        ...(effectiveDistrictId ? { districtId: effectiveDistrictId } : {}),
+        ...(effectiveStateName ? { state: effectiveStateName } : {}),
+        ...(effectiveDistrictName ? { district: effectiveDistrictName } : {}),
+      },
+      controller.signal
+    )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (!res.success || res.data.length === 0) {
+          setNearestMandis([]);
+          setSearchType(res.searchType || 'nearest');
+          setMandiMessage(res.message);
+          setMandisNotFound(true);
+          return;
+        }
+
+        setNearestMandis(res.data);
+        setSearchType(res.searchType);
+        setMandiMessage(res.message);
+        setMandisNotFound(false);
+
+        setKnownStates((prev) => {
+          const next = new Map(prev);
+          res.data.forEach((row) => {
+            if (row.state_id > 0 && row.state_name) {
+              next.set(row.state_id, row.state_name);
+            }
+          });
+          return next;
+        });
+        setKnownDistricts((prev) => {
+          const next = new Map(prev);
+          res.data.forEach((row) => {
+            if (row.district_id > 0 && row.district_name) {
+              next.set(row.district_id, { name: row.district_name, stateId: row.state_id });
+            }
+          });
+          return next;
+        });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        setNearestMandis([]);
+        setMandisError(
+          err instanceof Error && err.message ? err.message : 'Unable to load nearest mandis.'
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setMandisLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    dynamicUserId,
+    selectedCropId,
+    effectiveStateId,
+    effectiveDistrictId,
+    effectiveStateName,
+    effectiveDistrictName,
+    refreshTick,
+  ]);
+
+  const selectedCropName = useMemo(() => {
+    return (
+      nearestMandis[0]?.crop_name ||
+      cropOptions.find((c) => c.id === selectedCropId)?.label ||
+      (selectedCropId === user?.cropId ? user?.primaryCrop : undefined) ||
+      'Paddy(Basmati)'
+    );
+  }, [cropOptions, nearestMandis, selectedCropId, user?.cropId, user?.primaryCrop]);
+
+  const enrichedNearestMandis = useMemo(() => {
+    if (nearestMandis.length === 0) return [];
+    const rows = nearestMandis.map((row) => {
+      const hasDistance =
+        typeof row.distance_km === 'number' &&
+        Number.isFinite(row.distance_km) &&
+        row.distance_km >= 0;
+      const freightCost = hasDistance ? Math.round(row.distance_km! * FREIGHT_COST_PER_KM_QTL) : 0;
+      const netReturn = Math.max(0, Math.round(row.modal_price - freightCost));
+      return {
+        ...row,
+        hasDistance,
+        freightCost,
+        netReturn,
+      };
+    });
+    const maxNetReturn = Math.max(...rows.map((r) => r.netReturn));
+    const bestMandiId = rows.find((r) => r.netReturn === maxNetReturn)?.mandi_id;
+    return rows.map((r) => ({
+      ...r,
+      isBestNet: r.mandi_id === bestMandiId,
+      netDiff: r.netReturn - maxNetReturn,
+    }));
+  }, [nearestMandis]);
+
+  const summaryStats = useMemo(() => {
+    if (enrichedNearestMandis.length === 0) {
+      return null;
+    }
+    const bestRow =
+      enrichedNearestMandis.find((r) => r.isBestNet) || enrichedNearestMandis[0];
+    const minRate = Math.min(...enrichedNearestMandis.map((r) => r.min_price));
+    const maxRate = Math.max(...enrichedNearestMandis.map((r) => r.max_price));
+    const withDist = enrichedNearestMandis.filter((r) => r.hasDistance);
+    const closestRow =
+      withDist.length > 0
+        ? withDist.reduce((a, b) => ((a.distance_km ?? Infinity) <= (b.distance_km ?? Infinity) ? a : b))
+        : null;
+    const latestDate = enrichedNearestMandis[0]?.market_date || '—';
+
+    return {
+      bestRow,
+      minRate,
+      maxRate,
+      closestRow,
+      latestDate,
+    };
+  }, [enrichedNearestMandis]);
+
+  const availableStates = useMemo(() => {
+    return Array.from(knownStates.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [knownStates]);
+
+  const availableDistricts = useMemo(() => {
+    return Array.from(knownDistricts.entries())
+      .filter(([, meta]) => !effectiveStateId || meta.stateId === effectiveStateId)
+      .map(([id, meta]) => ({ id, name: meta.name, stateId: meta.stateId }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [knownDistricts, effectiveStateId]);
+
+  const handleSelectCropId = useCallback((cropId: number) => {
+    hasManualCropSelectionRef.current = true;
+    setSelectedCropId(cropId);
+  }, []);
+
+  const handleResetLocation = useCallback(() => {
+    setHasManualLocation(false);
+    setSelectedStateId(user?.stateId);
+    setSelectedDistrictId(user?.districtId);
+  }, [user?.districtId, user?.stateId]);
+
   const [subscribedPhone, setSubscribedPhone] = useState(user?.phone || '');
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSelectedMandi(`${activeDistrict} Mandi Yard`);
-  }, [activeDistrict]);
 
   useEffect(() => {
     if (isAuthenticated && user?.phone) {
@@ -88,78 +334,41 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     }
   }, [isAuthenticated, user?.phone]);
 
-  const activeMandiItem = useMemo(() => {
-    const query = selectedCrop.toLowerCase();
-    return (
-      MANDI_ITEMS.find(
-        (m) =>
-          m.name.toLowerCase().includes(query) ||
-          (query.includes('chilli') && m.id === 'mandi-1') ||
-          (query.includes('paddy') && m.id === 'mandi-2') ||
-          (query.includes('maize') && m.id === 'mandi-3') ||
-          (query.includes('groundnut') && m.id === 'mandi-4')
-      ) || MANDI_ITEMS[1]
-    );
-  }, [selectedCrop]);
-
-  const chartMetrics = useMemo(() => {
-    const livePrice = activeMandiItem.price;
-    const peakPrice = Math.round(livePrice * (activeMandiItem.isPositive ? 1.05 : 1.03));
-    const step = Math.round(livePrice * 0.045);
-    const yTicks = [
-      peakPrice + Math.round(step * 0.4),
-      livePrice + Math.round(step * 0.7),
-      livePrice - Math.round(step * 0.4),
-      livePrice - Math.round(step * 1.4),
-    ];
-    const xDates = [
-      formatShortDateOffset(-27, false, now),
-      formatShortDateOffset(-18, false, now),
-      formatShortDateOffset(-9, false, now),
-      `${formatShortDateOffset(0, false, now)} (Live)`,
-      `${formatShortDateOffset(6, false, now)} (Peak)`,
-      formatShortDateOffset(14, false, now),
-    ];
-    const gainLow = Math.max(40, Math.round(livePrice * 0.038));
-    const gainHigh = Math.max(80, Math.round(livePrice * 0.052));
-    return { livePrice, peakPrice, yTicks, xDates, gainLow, gainHigh };
-  }, [activeMandiItem, now]);
-
   const handleSubscribe = (e: React.FormEvent) => {
     e.preventDefault();
     if (!subscribedPhone.trim()) return;
     setIsSubscribed(true);
-    setActionNotice(`Daily 7:00 AM mandi rate flashes subscribed for ${maskPhoneNumber(subscribedPhone) || subscribedPhone}.`);
+    setActionNotice(
+      `Daily 7:00 AM mandi price alerts enabled for ${maskPhoneNumber(subscribedPhone) || subscribedPhone}.`
+    );
   };
+
+  const searchModeLabel =
+    searchType === 'nearest'
+      ? 'Nearest by GPS'
+      : searchType === 'district'
+        ? 'District results'
+        : 'State results';
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Breadcrumb & Live AGMARKNET ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b border-[#e5ebe7]">
-        <nav className="flex items-center gap-2 text-slate-500 text-xs">
-          <span onClick={() => navigate('overview')} className="hover:text-emerald-900 cursor-pointer">
-            {t('nav.workspace')}
-          </span>
-          <span>/</span>
-          <span className="text-slate-400">{t('nav.marketPrices')}</span>
-          <span>/</span>
-          <span className="text-[#113e2e] font-bold">{t('mandi.title')}</span>
-        </nav>
-
-        <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-white border border-[#d5e7db] text-xs font-semibold shadow-xs">
-          <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping"></span>
-          <span className="text-[#113e2e] tabular-nums notranslate" translate="no">
-            AGMARKNET &amp; e-NAM SYNCED: {formatLiveClockTime(now)} IST
-          </span>
-          <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-          <span className="text-slate-600">4,120 Mandis Monitored</span>
-        </div>
-      </div>
+      {/* Breadcrumb */}
+      <nav className="flex items-center gap-2 text-slate-500 text-xs pb-2 border-b border-[#e5ebe7]">
+        <button
+          type="button"
+          onClick={() => navigate('overview')}
+          className="hover:text-[#113e2e] cursor-pointer"
+        >
+          {t('nav.workspace')}
+        </button>
+        <span aria-hidden="true">/</span>
+        <span className="text-[#113e2e] font-semibold">{t('mandi.title')}</span>
+      </nav>
 
       {actionNotice && (
         <div
           role="status"
-          className="px-4 py-3 rounded-2xl bg-[#edf6ef] border border-[#bcd8c4] text-xs text-[#113e2e] flex items-center justify-between gap-3"
+          className="px-4 py-3 rounded-xl bg-[#edf6ef] border border-[#bcd8c4] text-xs text-[#113e2e] flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-2 font-medium">
             <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -168,7 +377,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           <button
             type="button"
             onClick={() => setActionNotice(null)}
-            className="text-slate-500 hover:text-slate-800 p-1 rounded-lg"
+            className="text-slate-500 hover:text-slate-800 p-1 rounded-lg cursor-pointer"
             aria-label="Dismiss notice"
           >
             <X className="w-4 h-4" />
@@ -176,665 +385,434 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </div>
       )}
 
-      {/* Header & Controls Section */}
-      <div className="bg-white rounded-3xl p-6 lg:p-8 border border-[#d2e5d7] shadow-xs space-y-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="max-w-2xl space-y-1.5">
-            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#113e2e] tracking-tight">
+      {/* Header & Single Clean Filter Form */}
+      <section className="bg-white rounded-2xl p-6 border border-[#d6e5d8] space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <h1 className="font-serif text-2xl font-bold text-[#113e2e] tracking-tight">
               {t('mandi.title')}
             </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              {t('mandi.subtitle')}
+            <p className="text-sm text-slate-600">
+              Compare live crop prices across your nearest mandis, adjusted for road freight (₹
+              {FREIGHT_COST_PER_KM_QTL}/km per quintal).
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              onClick={() =>
-                setActionNotice(`Preparing official APMC Morning Bulletin (PDF) for ${selectedMandi}.`)
-              }
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold border border-slate-200 transition shadow-xs"
-            >
-              <Download className="w-4 h-4 text-slate-600" />
-              <span>{t('common.download')} Bulletin (PDF)</span>
-            </button>
-            <button
-              onClick={() => {
-                document.getElementById('alert-subscribe-card')?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-bold transition shadow-sm"
-            >
-              <BellRing className="w-4 h-4 text-[#e5b54f]" />
-              <span>Set Price Alert</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Filter Bar Component */}
-        <div className="bg-[#f8faf7] rounded-2xl p-3 border border-[#d6e5d8] flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 shadow-xs">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1">
-            {/* Mandi selector */}
-            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#d6e5d8] shadow-xs">
-              <MapPin className="w-4 h-4 text-[#113e2e]" />
-              <div className="flex flex-col text-left">
-                <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 leading-tight">Mandi</span>
-                <select
-                  value={selectedMandi}
-                  onChange={(e) => setSelectedMandi(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-[#113e2e] outline-none cursor-pointer pr-1"
-                >
-                  {mandiOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Crop selector */}
-            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#d6e5d8] shadow-xs">
-              <Wheat className="w-4 h-4 text-[#113e2e]" />
-              <div className="flex flex-col text-left">
-                <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 leading-tight">Crop</span>
-                <select
-                  value={selectedCrop}
-                  onChange={(e) => setSelectedCrop(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-[#113e2e] outline-none cursor-pointer pr-1"
-                >
-                  <option>Paddy Basmati 1509</option>
-                  <option>Chilli Teja (Guntur Grade)</option>
-                  <option>Hybrid Yellow Maize</option>
-                  <option>Groundnut (Bold Pods)</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Window selector */}
-            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#d6e5d8] shadow-xs">
-              <Calendar className="w-4 h-4 text-[#113e2e]" />
-              <div className="flex flex-col text-left">
-                <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 leading-tight">Window</span>
-                <select
-                  value={selectedWindow}
-                  onChange={(e) => setSelectedWindow(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-[#113e2e] outline-none cursor-pointer pr-1"
-                >
-                  <option>Live Today</option>
-                  <option>Past 7 Days</option>
-                  <option>Past 30 Days</option>
-                  <option>Seasonal Trend</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 bg-white px-3.5 py-1.5 rounded-xl border border-[#d6e5d8] shadow-xs shrink-0">
-            <div className="text-left">
-              <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider leading-tight">Arrivals</span>
-              <span className="text-xs font-bold text-[#113e2e] tabular-nums">{activeMandiItem.dailyArrival}</span>
-            </div>
-            <div className="w-px h-6 bg-[#dce7de]"></div>
-            <div className="text-left">
-              <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider leading-tight">Sentiment</span>
-              <span
-                className={`inline-flex items-center gap-1 text-xs font-bold tabular-nums ${
-                  activeMandiItem.isPositive ? 'text-emerald-700' : 'text-amber-700'
-                }`}
-              >
-                <TrendingUp className="w-3.5 h-3.5" />{' '}
-                {activeMandiItem.isPositive ? 'Bullish' : 'Hold'} ({activeMandiItem.changePercent > 0 ? '+' : ''}
-                {activeMandiItem.changePercent}%)
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 4 Commodity Price Tickers */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-        {MANDI_ITEMS.map((item) => {
-          const isSelectedCard = item.id === activeMandiItem.id;
-          return (
-            <div
-              key={item.id}
-              onClick={() => setSelectedCrop(item.name)}
-              className={`bg-white rounded-2xl p-5 border shadow-xs hover:shadow-md transition-all relative overflow-hidden flex flex-col justify-between cursor-pointer ${
-                isSelectedCard ? 'border-2 border-emerald-500/80 ring-1 ring-emerald-500/20' : 'border-[#d6e5d8]'
-              }`}
-            >
-              {isSelectedCard && <div className="absolute top-0 left-0 right-0 h-1 bg-emerald-600"></div>}
-            <div>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span
-                    className={`font-semibold text-[11px] uppercase tracking-wider block ${
-                      item.isPositive ? 'text-emerald-700' : 'text-amber-700'
-                    }`}
-                  >
-                    {item.grade}
-                  </span>
-                  <h3 className="font-serif font-bold text-base text-[#113e2e] mt-0.5">{item.name}</h3>
-                </div>
-                <span
-                  className={`p-2.5 rounded-xl flex items-center justify-center shrink-0 ${
-                    item.isPositive ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {item.id === 'mandi-1' ? (
-                    <Flame className="w-5 h-5 text-rose-600" />
-                  ) : item.id === 'mandi-2' ? (
-                    <Wheat className="w-5 h-5 text-emerald-700" />
-                  ) : item.id === 'mandi-3' ? (
-                    <Sprout className="w-5 h-5 text-amber-700" />
-                  ) : (
-                    <Sparkles className="w-5 h-5 text-orange-600" />
-                  )}
-                </span>
-              </div>
-
-              <div className="mt-4 flex items-baseline gap-2">
-                <span className="text-2xl font-bold font-serif text-[#113e2e]">₹{item.price.toLocaleString()}</span>
-                <span className="text-xs text-slate-500">/ {item.unit}</span>
-              </div>
-
-              <div className="mt-2.5">
-                <span
-                  className={`px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 text-xs font-semibold border ${
-                    item.isPositive
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-rose-50 text-rose-800 border-rose-200'
-                  }`}
-                >
-                  {item.isPositive ? '↑' : '↓'} {item.change} ({item.changePercent}% today)
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-5 pt-3 bg-[#f9fbf9] rounded-xl p-3 border border-[#e4ede5] flex justify-between items-center text-slate-600 text-xs">
-                <div>
-                  <span className="block text-[11px] text-slate-500 font-medium">Daily Arrival</span>
-                  <span className="font-bold text-slate-800 text-sm">{item.dailyArrival}</span>
-                </div>
-                <div className="text-right">
-                  <span className="block text-[11px] text-slate-500 font-medium">Modal Price</span>
-                  <span className="font-bold text-[#113e2e] text-sm tabular-nums">₹{item.modalPrice.toLocaleString('en-IN')}</span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Interactive AI Forecasting & Historical Trend Bento */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Main Chart Panel (8 cols) */}
-        <div className="lg:col-span-8 bg-white rounded-3xl p-6 border border-[#d6e5d8] shadow-xs flex flex-col justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#eef4ee]">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="font-serif font-bold text-lg text-[#113e2e]">
-                  {activeMandiItem.name}: {selectedWindow} vs 15D AI Forecast
-                </h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-xs">
-                  94.2% Accuracy
-                </span>
-              </div>
-              <p className="text-xs text-slate-600 mt-1">
-                Live modal rates anchored around {selectedMandi} ({activeDistrict} belt)
-              </p>
-            </div>
-
-            <div className="inline-flex p-1 rounded-xl bg-[#f0f5f1] border border-[#dce7de]">
-              <button
-                onClick={() => setChartMode('past')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  chartMode === 'past'
-                    ? 'bg-white text-[#113e2e] font-bold shadow-xs'
-                    : 'text-slate-600 hover:text-[#113e2e]'
-                }`}
-              >
-                Past 30 Days
-              </button>
-              <button
-                onClick={() => setChartMode('forecast')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  chartMode === 'forecast'
-                    ? 'bg-white text-[#df9b12] font-bold shadow-xs'
-                    : 'text-slate-600 hover:text-[#113e2e]'
-                }`}
-              >
-                AI 15-Day Prediction
-              </button>
-              <button
-                onClick={() => setChartMode('both')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                  chartMode === 'both'
-                    ? 'bg-[#113e2e] text-white font-bold shadow-xs'
-                    : 'text-slate-600 hover:text-[#113e2e]'
-                }`}
-              >
-                Combined View
-              </button>
-            </div>
-          </div>
-
-          {/* SVG Chart Graphic */}
-          <div className="relative w-full h-72 sm:h-80 my-3">
-            <svg className="w-full h-full overflow-visible" fill="none" preserveAspectRatio="none" viewBox="0 0 760 260">
-              <defs>
-                <linearGradient id="primaryAreaGrad" x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor="#113e2e" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#113e2e" stopOpacity="0.0" />
-                </linearGradient>
-                <linearGradient id="forecastAreaGrad" x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor="#df9b12" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#df9b12" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-
-              {/* Grid Lines */}
-              <line stroke="#e2ece3" strokeDasharray="4 4" strokeWidth="1" x1="40" x2="740" y1="30" y2="30" />
-              <line stroke="#e2ece3" strokeDasharray="4 4" strokeWidth="1" x1="40" x2="740" y1="85" y2="85" />
-              <line stroke="#e2ece3" strokeDasharray="4 4" strokeWidth="1" x1="40" x2="740" y1="140" y2="140" />
-              <line stroke="#e2ece3" strokeDasharray="4 4" strokeWidth="1" x1="40" x2="740" y1="195" y2="195" />
-
-              {/* Y-Axis Labels */}
-              <text className="fill-[#404942] font-sans text-[11px] font-semibold" x="2" y="34">
-                ₹{chartMetrics.yTicks[0].toLocaleString('en-IN')}
-              </text>
-              <text className="fill-[#404942] font-sans text-[11px] font-semibold" x="2" y="89">
-                ₹{chartMetrics.yTicks[1].toLocaleString('en-IN')}
-              </text>
-              <text className="fill-[#404942] font-sans text-[11px] font-semibold" x="2" y="144">
-                ₹{chartMetrics.yTicks[2].toLocaleString('en-IN')}
-              </text>
-              <text className="fill-[#404942] font-sans text-[11px] font-semibold" x="2" y="199">
-                ₹{chartMetrics.yTicks[3].toLocaleString('en-IN')}
-              </text>
-
-              {/* Historical Area & Line */}
-              {(chartMode === 'both' || chartMode === 'past') && (
-                <>
-                  <path
-                    d="M 40 180 L 90 170 L 150 160 L 220 168 L 290 145 L 360 135 L 430 115 L 470 100 L 470 230 L 40 230 Z"
-                    fill="url(#primaryAreaGrad)"
-                  />
-                  <path
-                    d="M 40 180 L 90 170 L 150 160 L 220 168 L 290 145 L 360 135 L 430 115 L 470 100"
-                    stroke="#113e2e"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="3.5"
-                  />
-                  <circle cx="290" cy="145" fill="#ffffff" r="4.5" stroke="#113e2e" strokeWidth="2.5" />
-                  <circle cx="470" cy="100" fill="#113e2e" r="6" stroke="#ffffff" strokeWidth="2.5" />
-                </>
-              )}
-
-              {/* Forecast Area & Line */}
-              {(chartMode === 'both' || chartMode === 'forecast') && (
-                <>
-                  <path
-                    d="M 470 100 L 530 85 L 590 62 L 650 48 L 730 70 L 730 230 L 470 230 Z"
-                    fill="url(#forecastAreaGrad)"
-                  />
-                  <path
-                    d="M 470 100 L 530 85 L 590 62 L 650 48 L 730 70"
-                    stroke="#df9b12"
-                    strokeDasharray="6 6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="3"
-                  />
-                  <g>
-                    <circle cx="650" cy="48" fill="#f6c343" r="6" stroke="#df9b12" strokeWidth="2" />
-                    <circle className="animate-pulse" cx="650" cy="48" fill="#f6c343" opacity="0.35" r="14" />
-                    <rect fill="#113e2e" height="26" rx="6" width="165" x="568" y="8" />
-                    <text className="fill-[#ffffff] font-sans text-[10px] font-bold" textAnchor="middle" x="650" y="24">
-                      PROJECTED PEAK: ₹{chartMetrics.peakPrice.toLocaleString('en-IN')}
-                    </text>
-                  </g>
-                </>
-              )}
-
-              {/* Today Marker Line */}
-              <line stroke="#113e2e" strokeDasharray="2 3" strokeWidth="1.5" x1="470" x2="470" y1="15" y2="230" />
-              <text className="fill-[#113e2e] font-sans text-[10px] font-extrabold uppercase" x="475" y="222">
-                TODAY (₹{chartMetrics.livePrice.toLocaleString('en-IN')})
-              </text>
-
-              {/* X-Axis Dates */}
-              <text className="fill-[#707972] font-sans text-[10px]" x="40" y="248">{chartMetrics.xDates[0]}</text>
-              <text className="fill-[#707972] font-sans text-[10px]" x="180" y="248">{chartMetrics.xDates[1]}</text>
-              <text className="fill-[#707972] font-sans text-[10px]" x="320" y="248">{chartMetrics.xDates[2]}</text>
-              <text className="fill-[#113e2e] font-sans text-[10px] font-bold" x="450" y="248">{chartMetrics.xDates[3]}</text>
-              <text className="fill-[#df9b12] font-sans text-[10px] font-bold" x="600" y="248">{chartMetrics.xDates[4]}</text>
-              <text className="fill-[#707972] font-sans text-[10px]" x="705" y="248">{chartMetrics.xDates[5]}</text>
-            </svg>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-3.5 bg-[#f9fbf9] rounded-xl px-4 py-2.5 border border-[#e4ede5] mt-2">
-            <div className="flex items-center gap-6">
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-1 rounded-full bg-[#113e2e]"></span>
-                <span className="text-xs font-medium text-slate-700">Verified Mandi Modal Rate</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-1 border-b-2 border-dashed border-[#df9b12]"></span>
-                <span className="text-xs font-semibold text-[#df9b12]">Dost AI ML Projection</span>
-              </div>
-            </div>
-            <span className="text-xs text-slate-500">Factors: Regional mill demand + Export quota pulse</span>
-          </div>
-        </div>
-
-        {/* AI Directive Card (4 cols) */}
-        <div className="lg:col-span-4 bg-gradient-to-br from-[#f0f9f3] to-[#e4f5ea] border border-[#a8dab5] rounded-3xl p-6 shadow-xs flex flex-col justify-between relative overflow-hidden">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#c8e8d1]">
-              <div className="inline-flex items-center gap-2">
-                <div className="w-7 h-7 rounded-full bg-[#113e2e] flex items-center justify-center text-[#e5b54f] shadow-xs text-xs">
-                  🌱
-                </div>
-                <span className="font-bold text-xs uppercase tracking-wider text-[#113e2e]">DOST AI DIRECTIVE</span>
-              </div>
-              <span className="text-xs font-semibold text-emerald-800 bg-white/80 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                94% Confidence
-              </span>
-            </div>
-
-            <div>
-              <span className="bg-[#113e2e] text-white px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider inline-block">
-                {activeMandiItem.isPositive ? `HOLD ${activeMandiItem.name.toUpperCase()}` : `STORE ${activeMandiItem.name.toUpperCase()}`}
-              </span>
-              <h3 className="font-serif font-bold text-xl text-[#113e2e] mt-2">Optimum Selling Window</h3>
-              <p className="text-xs text-emerald-800 font-medium mt-0.5">
-                Next 10 to 14 days at {selectedMandi}
-              </p>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-white/90 border border-[#bfe3cc] shadow-xs space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-600 font-medium">Projected Gain</span>
-                <span className="text-base font-bold font-serif text-[#113e2e] tabular-nums">
-                  +₹{chartMetrics.gainLow} - ₹{chartMetrics.gainHigh} / Qtl
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs pt-1.5 border-t border-[#e2f1e6]">
-                <span className="text-slate-500">On 100 Qtl lot:</span>
-                <span className="font-bold text-emerald-800 tabular-nums">
-                  +₹{(chartMetrics.gainLow * 100).toLocaleString('en-IN')} - ₹{(chartMetrics.gainHigh * 100).toLocaleString('en-IN')} net
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-2.5 text-xs text-slate-700">
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                <span>Local buyer inventories in {activeDistrict} district remain active with tight arrivals.</span>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                <span>Dry atmospheric conditions reduce warehouse pest risk safely for 20+ days.</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-4 mt-2">
-            <button
-              onClick={triggerAi}
-              className="w-full py-2.5 px-4 bg-[#113e2e] hover:bg-[#0c2a1f] text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition"
-            >
-              <Sparkles className="w-4 h-4 text-[#e5b54f]" />
-              <span>Ask Dost AI: "When should I sell?"</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Nearby APMC Yard Arbitrage & Comparison Table */}
-      <div className="bg-white rounded-3xl p-6 lg:p-8 border border-[#d6e5d8] shadow-xs space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#eef4ee]">
-          <div>
-            <h2 className="font-serif font-bold text-lg text-[#113e2e]">
-              {t('mandi.arbitrageTitle')}
-            </h2>
-            <p className="text-xs text-slate-600 mt-0.5">
-              {isAuthenticated && user
-                ? `Calculated from your verified farm coordinates in ${user.location}`
-                : 'Estimated from Coastal Andhra APMC benchmark hub (sign in to personalize from your farm)'}
-            </p>
-          </div>
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#f2f7f3] border border-[#dce7de] text-[#113e2e] text-xs font-semibold">
-            <span>Includes ₹1.8/km/Qtl road freight adjustment</span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-[#e2ece3] overflow-hidden">
-          <div className="overflow-x-auto custom-scroll">
-            <table className="w-full text-left border-collapse min-w-[780px]">
-              <thead>
-                <tr className="bg-[#f2f7f3] text-[#2b4c37] font-semibold text-xs uppercase tracking-wider">
-                  <th className="py-3 px-4">APMC Mandi</th>
-                  <th className="py-3 px-3">Distance</th>
-                  <th className="py-3 px-4">Selected Variety</th>
-                  <th className="py-3 px-3">Min Rate</th>
-                  <th className="py-3 px-3">Max Rate</th>
-                  <th className="py-3 px-4">Modal Price</th>
-                  <th className="py-3 px-4">Daily Arrival</th>
-                  <th className="py-3 px-4 text-right">Net Return (after freight)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#eef4ee] text-xs text-slate-700 bg-white">
-                {NEARBY_ARBITRAGE.map((item, idx) => (
-                  <tr
-                    key={idx}
-                    className={`hover:bg-[#f9fcf9] transition ${idx === 0 ? 'bg-emerald-50/30' : ''}`}
-                  >
-                    <td className="py-3.5 px-4 font-bold text-[#113e2e] flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${idx === 0 ? 'bg-emerald-600' : 'bg-slate-300'}`} />
-                      <span>{item.mandi}</span>
-                      {item.statusTag && (
-                        <span className="bg-emerald-100 text-emerald-800 font-semibold text-[10px] px-2 py-0.5 rounded-full border border-emerald-300 ml-1">
-                          {item.statusTag}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 font-medium text-slate-600">{item.distance}</td>
-                    <td className="py-3.5 px-4">{item.variety}</td>
-                    <td className="py-3.5 px-3 text-slate-500">₹{item.minRate.toLocaleString()}</td>
-                    <td className="py-3.5 px-3 text-slate-500">₹{item.maxRate.toLocaleString()}</td>
-                    <td className="py-3.5 px-4 font-bold text-slate-800">₹{item.modalPrice.toLocaleString()}/Qtl</td>
-                    <td className="py-3.5 px-4 text-slate-600">{item.dailyArrival}</td>
-                    <td className="py-3.5 px-4 text-right">
-                      <span className={`font-serif font-bold text-base ${idx === 0 ? 'text-[#113e2e]' : 'text-slate-800'}`}>
-                        ₹{item.netReturn.toLocaleString()}
-                      </span>
-                      {item.diffNote && (
-                        <span
-                          className={`block text-[10px] font-bold uppercase tracking-wide ${
-                            idx === 0 ? 'text-emerald-700' : item.diffNote.includes('erodes') ? 'text-rose-600' : 'text-slate-500'
-                          }`}
-                        >
-                          {item.diffNote}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      {/* Direct Corporate Buyer Linkages & Farmgate Contracts */}
-      <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-[#e5b54f] text-[#113e2e] text-[10px] font-bold uppercase">
-                Pro Feature
-              </span>
-              <h2 className="font-serif font-bold text-lg text-[#113e2e]">
-                Direct Corporate Buyer Linkages &amp; Farmgate Contracts
-              </h2>
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Bypass middleman commissions. Verified buyers pickup directly from your farmyard.
-            </p>
-          </div>
           <button
-            onClick={() =>
-              setActionNotice('Loaded 28 active corporate procurement tenders across Andhra Pradesh APMC hubs.')
-            }
-            className="text-xs font-bold text-[#113e2e] hover:underline"
+            type="button"
+            onClick={() => setRefreshTick((n) => n + 1)}
+            disabled={mandisLoading}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#d6e5d8] bg-[#f8faf7] hover:bg-[#edf5ef] text-xs font-semibold text-[#113e2e] transition cursor-pointer disabled:opacity-60 self-start shrink-0 whitespace-nowrap"
           >
-            View all 28 corporate tenders →
+            <RefreshCw className={`w-3.5 h-3.5 ${mandisLoading ? 'animate-spin' : ''}`} />
+            <span>{mandisLoading ? 'Refreshing...' : 'Refresh Prices'}</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {CORPORATE_TENDERS.map((tender) => (
-            <div
-              key={tender.id}
-              className="bg-white rounded-3xl p-5 border border-[#d6e5d8] shadow-xs flex flex-col justify-between hover:shadow-md transition"
+        {/* Simple 3-Field Filter Form */}
+        <div className="pt-4 border-t border-[#eef4ee] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div>
+            <label
+              htmlFor="mandi-crop-select"
+              className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  {tender.tags.map((tag, i) => (
-                    <span
-                      key={i}
-                      className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold text-[10px]"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="mt-3.5">
-                  <h3 className="font-serif font-bold text-base text-[#113e2e]">{tender.company}</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">{tender.subtitle}</p>
-                </div>
-
-                <div className="mt-4 p-3.5 rounded-2xl bg-[#f9fbf9] border border-[#e4ede5] space-y-2 text-xs">
-                  <div className="flex justify-between items-baseline">
-                    <span className="text-slate-600 font-medium">Contract Offer:</span>
-                    <span className="text-xl font-bold font-serif text-[#113e2e]">{tender.contractOffer}</span>
-                  </div>
-                  {tender.minLotSize && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Min Lot Size:</span>
-                      <span className="font-bold text-slate-800">{tender.minLotSize}</span>
-                    </div>
-                  )}
-                  {tender.targetCrop && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Target Crop:</span>
-                      <span className="font-bold text-slate-800">{tender.targetCrop}</span>
-                    </div>
-                  )}
-                  {tender.targetVariety && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Target Variety:</span>
-                      <span className="font-bold text-slate-800">{tender.targetVariety}</span>
-                    </div>
-                  )}
-                  {tender.paymentTerms && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Payment Terms:</span>
-                      <span className="font-bold text-emerald-800">{tender.paymentTerms}</span>
-                    </div>
-                  )}
-                  {tender.farmgatePickup && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Farmgate Pickup:</span>
-                      <span className="font-bold text-emerald-800">{tender.farmgatePickup}</span>
-                    </div>
-                  )}
-                  {tender.spotAdvance && (
-                    <div className="flex justify-between text-slate-600">
-                      <span>Spot Advance:</span>
-                      <span className="font-bold text-slate-800">{tender.spotAdvance}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-5 pt-1">
-                <button
-                  onClick={() => {
-                    if (!isAuthenticated || !user) {
-                      dispatch(openAuthModal());
-                      return;
-                    }
-                    setActionNotice(
-                      `Initiated trade request with ${tender.company}. Confirmation sent to ${maskPhoneNumber(user.phone)}.`
-                    );
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-bold transition shadow-xs"
-                >
-                  {isAuthenticated ? tender.actionText : `Sign In to ${tender.actionText}`}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Price Alert Subscription Card */}
-      <div id="alert-subscribe-card" className="bg-[#113e2e] text-white rounded-3xl p-6 lg:p-8 shadow-md border border-[#0d3023]">
-        <div className="flex flex-col lg:flex-row items-center justify-between gap-8">
-          <div className="max-w-xl space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-emerald-200 text-xs font-semibold">
-              <BellRing className="w-4 h-4 text-[#e5b54f]" />
-              <span>Daily Mandi Advisory Service</span>
-            </div>
-            <h3 className="font-serif font-bold text-xl text-white">
-              Get 7:00 AM Morning Bhav directly on WhatsApp &amp; SMS
-            </h3>
-            <p className="text-xs text-emerald-100 leading-relaxed">
-              Receive tailored morning rate flashes before trading starts. Never undersell to village aggregators without current APMC benchmark prices.
-            </p>
+              Crop
+            </label>
+            <select
+              id="mandi-crop-select"
+              value={selectedCropId}
+              onChange={(e) => handleSelectCropId(Number(e.target.value))}
+              disabled={cropsLoading && cropOptions.length === 0}
+              className="w-full h-10 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 cursor-pointer"
+            >
+              {cropOptions.map((crop) => (
+                <option key={crop.id} value={crop.id}>
+                  {crop.label}
+                </option>
+              ))}
+            </select>
           </div>
 
-          <div className="w-full lg:w-auto flex-1 max-w-lg">
-            <form onSubmit={handleSubscribe} className="bg-white rounded-2xl p-2 shadow-xs flex flex-col sm:flex-row items-stretch gap-2">
-              <div className="relative flex-1">
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="tel"
-                  required
-                  value={subscribedPhone}
-                  onChange={(e) => setSubscribedPhone(e.target.value)}
-                  placeholder="Enter 10-digit WhatsApp number"
-                  className="w-full pl-9 pr-3 py-2 bg-[#f0f5f1] rounded-xl text-xs font-semibold text-slate-800 focus:outline-none tabular-nums"
-                />
-              </div>
-              <button
-                type="submit"
-                className="py-2.5 px-5 rounded-xl bg-[#e5b54f] hover:bg-[#d8a742] text-[#113e2e] font-bold text-xs whitespace-nowrap shadow-xs transition"
+          <div>
+            <label
+              htmlFor="mandi-state-select"
+              className="block text-xs font-semibold text-slate-700 mb-1.5"
+            >
+              State
+            </label>
+            <select
+              id="mandi-state-select"
+              value={effectiveStateId ?? ''}
+              onChange={(e) => {
+                setHasManualLocation(true);
+                const nextState = e.target.value ? Number(e.target.value) : undefined;
+                setSelectedStateId(nextState);
+                setSelectedDistrictId(undefined);
+              }}
+              className="w-full h-10 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 cursor-pointer"
+            >
+              <option value="">
+                {!hasManualLocation && userDefaultStateName
+                  ? `${userDefaultStateName} (Default)`
+                  : 'All States'}
+              </option>
+              {availableStates.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="mandi-district-select"
+                className="block text-xs font-semibold text-slate-700"
               >
-                {isSubscribed ? 'Subscribed ✓' : 'Subscribe Free'}
-              </button>
-            </form>
-            <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
-              <p className="text-[11px] text-emerald-200/80 text-center lg:text-left">
-                Available in Telugu, Hindi &amp; English. Opt-out anytime by replying STOP.
-              </p>
-              {!isAuthenticated && (
+                District
+              </label>
+              {hasManualLocation && (
                 <button
                   type="button"
-                  onClick={() => dispatch(openAuthModal())}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#e5b54f] hover:underline"
+                  onClick={handleResetLocation}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#113e2e] hover:underline cursor-pointer"
                 >
-                  <LogIn className="w-3 h-3" />
-                  <span>{t('auth.signIn')} to auto-fill</span>
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
                 </button>
               )}
             </div>
+            <select
+              id="mandi-district-select"
+              value={effectiveDistrictId ?? ''}
+              onChange={(e) => {
+                setHasManualLocation(true);
+                setSelectedDistrictId(e.target.value ? Number(e.target.value) : undefined);
+              }}
+              className="w-full h-10 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 cursor-pointer"
+            >
+              <option value="">
+                {!hasManualLocation && userDefaultDistrictName
+                  ? `${userDefaultDistrictName} (Default)`
+                  : 'All Districts'}
+              </option>
+              {availableDistricts.map((dist) => (
+                <option key={dist.id} value={dist.id}>
+                  {dist.name}
+                </option>
+              ))}
+            </select>
           </div>
+        </div>
+
+        {/* Quick-select common crops */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-500 font-medium mr-1">Popular crops:</span>
+          {QUICK_CROPS.map((item) => {
+            const active = selectedCropId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectCropId(item.id)}
+                className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-[#113e2e] text-white'
+                    : 'bg-[#f4f7f5] text-slate-700 hover:bg-[#e6efe9]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Clean 4-Metric Summary Strip */}
+      {summaryStats && (
+        <section className="bg-white rounded-2xl border border-[#d6e5d8] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#eef4ee]">
+          <div className="p-5">
+            <span className="text-xs text-slate-500 block">Best Net Mandi</span>
+            <p className="text-base font-bold text-[#113e2e] mt-1 truncate">
+              {summaryStats.bestRow.mandi_name}
+            </p>
+            <span className="text-xs text-slate-600 tabular-nums">
+              ₹{summaryStats.bestRow.netReturn.toLocaleString('en-IN')} / Qtl net
+            </span>
+          </div>
+
+          <div className="p-5">
+            <span className="text-xs text-slate-500 block">Price Range ({selectedCropName})</span>
+            <p className="text-base font-bold text-slate-900 mt-1 tabular-nums">
+              ₹{summaryStats.minRate.toLocaleString('en-IN')} – ₹
+              {summaryStats.maxRate.toLocaleString('en-IN')}
+            </p>
+            <span className="text-xs text-slate-600">Across {enrichedNearestMandis.length} mandis</span>
+          </div>
+
+          <div className="p-5">
+            <span className="text-xs text-slate-500 block">Closest Market</span>
+            <p className="text-base font-bold text-slate-900 mt-1 tabular-nums truncate">
+              {summaryStats.closestRow
+                ? `${summaryStats.closestRow.distance_km!.toFixed(1)} km`
+                : effectiveDistrictName || effectiveStateName || 'Regional'}
+            </p>
+            <span className="text-xs text-slate-600 truncate block">
+              {summaryStats.closestRow
+                ? summaryStats.closestRow.mandi_name
+                : searchModeLabel}
+            </span>
+          </div>
+
+          <div className="p-5">
+            <span className="text-xs text-slate-500 block">Latest Market Date</span>
+            <p className="text-base font-bold text-slate-900 mt-1 tabular-nums">
+              {summaryStats.latestDate}
+            </p>
+            <span className="text-xs text-slate-600">
+              {isUsingAccountUserId && user?.location
+                ? user.location
+                : searchModeLabel}
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* Nearest Mandi Prices Table */}
+      <section className="bg-white rounded-2xl border border-[#d6e5d8] overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#eef4ee] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-serif font-bold text-lg text-[#113e2e]">
+              Nearest Mandi Prices — {selectedCropName}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {searchModeLabel}
+              {effectiveDistrictName || effectiveStateName
+                ? ` · ${[effectiveDistrictName, effectiveStateName].filter(Boolean).join(', ')}`
+                : ''}
+              {!isUsingAccountUserId && ' · Sign in to use your farm coordinates'}
+            </p>
+          </div>
+          {mandiMessage && !mandisNotFound && (
+            <span className="text-xs text-slate-500">{mandiMessage}</span>
+          )}
+        </div>
+
+        {mandisError && (
+          <div
+            role="alert"
+            className="m-4 p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs text-red-700"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{mandisError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRefreshTick((n) => n + 1)}
+              className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-red-800 hover:bg-red-100/50 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        <div className="overflow-x-auto custom-scroll">
+          <table className="w-full text-left border-collapse min-w-[760px]">
+            <thead>
+              <tr className="bg-[#f6faf7] text-slate-600 font-semibold text-xs border-b border-[#e5ebe7]">
+                <th className="py-3 px-5">Mandi &amp; Location</th>
+                <th className="py-3 px-4">Distance</th>
+                <th className="py-3 px-4">Min – Max (₹)</th>
+                <th className="py-3 px-4">Modal Price</th>
+                <th className="py-3 px-4">Market Date</th>
+                <th className="py-3 px-5 text-right">Net Return (after freight)</th>
+              </tr>
+            </thead>
+            <tbody
+              className={`divide-y divide-[#eef4ee] text-sm text-slate-700 transition-opacity ${
+                mandisLoading && enrichedNearestMandis.length > 0 ? 'opacity-60' : ''
+              }`}
+            >
+              {mandisLoading && enrichedNearestMandis.length === 0 ? (
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <tr key={`skeleton-${idx}`} className="animate-pulse">
+                    <td className="py-4 px-5">
+                      <div className="h-3.5 w-48 bg-slate-200 rounded" />
+                      <div className="h-2.5 w-28 bg-slate-100 rounded mt-2" />
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="h-3 w-14 bg-slate-200 rounded" />
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="h-3 w-24 bg-slate-200 rounded" />
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="h-3.5 w-20 bg-slate-200 rounded" />
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="h-3 w-20 bg-slate-200 rounded" />
+                    </td>
+                    <td className="py-4 px-5 text-right">
+                      <div className="h-4 w-16 bg-slate-200 rounded ml-auto" />
+                    </td>
+                  </tr>
+                ))
+              ) : mandisNotFound || enrichedNearestMandis.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 px-6 text-center space-y-3">
+                    <p className="text-sm font-semibold text-slate-800">
+                      {mandiMessage || `No mandi prices found for ${selectedCropName}.`}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Select another crop above or reset location filters to view nearby markets.
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                enrichedNearestMandis.map((item) => (
+                  <tr
+                    key={`${item.mandi_id}-${item.crop_id}`}
+                    className={`hover:bg-[#f9fcf9] transition ${
+                      item.isBestNet ? 'bg-[#f4faf6]' : ''
+                    }`}
+                  >
+                    <td className="py-3.5 px-5">
+                      <div className="font-semibold text-[#113e2e]">{item.mandi_name}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHasManualLocation(true);
+                            if (item.state_id > 0) setSelectedStateId(item.state_id);
+                            if (item.district_id > 0) setSelectedDistrictId(item.district_id);
+                          }}
+                          className="hover:text-[#113e2e] hover:underline cursor-pointer"
+                        >
+                          {item.district_name}
+                        </button>
+                        <span>, </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHasManualLocation(true);
+                            if (item.state_id > 0) setSelectedStateId(item.state_id);
+                            setSelectedDistrictId(undefined);
+                          }}
+                          className="hover:text-[#113e2e] hover:underline cursor-pointer"
+                        >
+                          {item.state_name}
+                        </button>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 text-xs font-medium text-slate-600 tabular-nums whitespace-nowrap">
+                      {item.hasDistance
+                        ? `${item.distance_km!.toFixed(1)} km`
+                        : searchType === 'district'
+                          ? 'In District'
+                          : 'In State'}
+                    </td>
+                    <td className="py-3.5 px-4 text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                      ₹{item.min_price.toLocaleString('en-IN')} – ₹
+                      {item.max_price.toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3.5 px-4 font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                      ₹{item.modal_price.toLocaleString('en-IN')}/
+                      {item.price_unit === 'Quintal' ? 'Qtl' : item.price_unit}
+                    </td>
+                    <td className="py-3.5 px-4 text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                      {item.market_date || '—'}
+                    </td>
+                    <td className="py-3.5 px-5 text-right tabular-nums whitespace-nowrap">
+                      <div
+                        className={`font-serif font-bold text-base ${
+                          item.isBestNet ? 'text-[#113e2e]' : 'text-slate-900'
+                        }`}
+                      >
+                        ₹{item.netReturn.toLocaleString('en-IN')}
+                      </div>
+                      <div
+                        className={`text-[11px] font-medium ${
+                          item.isBestNet ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {item.isBestNet
+                          ? 'Best net return'
+                          : item.hasDistance
+                            ? `${item.netDiff.toLocaleString('en-IN')} vs best (₹${item.freightCost} freight)`
+                            : `${item.netDiff.toLocaleString('en-IN')} vs best`}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Compact Price Alert Form & AI Assistant Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <form
+          onSubmit={handleSubscribe}
+          className="lg:col-span-8 bg-white rounded-2xl p-6 border border-[#d6e5d8] flex flex-col sm:flex-row sm:items-end justify-between gap-4"
+        >
+          <div className="flex-1 space-y-2">
+            <div className="flex items-center gap-2 text-[#113e2e] font-bold text-sm">
+              <BellRing className="w-4 h-4 text-[#d89c22]" />
+              <span>Daily 7:00 AM Mandi Price Alerts</span>
+            </div>
+            <label htmlFor="mandi-alert-phone" className="block text-xs text-slate-600">
+              Receive morning rates for {selectedCropName} via SMS / WhatsApp.
+            </label>
+            <input
+              id="mandi-alert-phone"
+              type="tel"
+              required
+              value={subscribedPhone}
+              onChange={(e) => setSubscribedPhone(e.target.value)}
+              placeholder="Enter 10-digit mobile number"
+              className="w-full h-10 px-3.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 tabular-nums"
+            />
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => dispatch(openAuthModal())}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#113e2e] hover:underline cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
+            <button
+              type="submit"
+              className="h-10 px-5 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-bold transition cursor-pointer whitespace-nowrap"
+            >
+              {isSubscribed ? 'Subscribed' : 'Subscribe Free'}
+            </button>
+          </div>
+        </form>
+
+        <div className="lg:col-span-4 bg-[#f2f8f4] rounded-2xl p-6 border border-[#cbe2d1] flex flex-col justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="font-serif font-bold text-base text-[#113e2e]">
+              Need selling guidance?
+            </h3>
+            <p className="text-xs text-slate-600">
+              Ask SiraHub AI when to sell or hold {selectedCropName} based on local mandi trends.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={triggerAi}
+            className="w-full h-10 px-4 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 text-[#e5b54f]" />
+            <span>Ask Dost AI</span>
+          </button>
         </div>
       </div>
     </div>

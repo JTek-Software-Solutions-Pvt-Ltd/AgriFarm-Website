@@ -113,8 +113,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // LocalStorage error fallback
     }
-    // Default to Telugu for local Indian farmers or English
-    return 'te';
+    // Default to English
+    return 'en';
   });
 
   const [isLanguageModalOpen, setIsLanguageModalOpen] = useState(false);

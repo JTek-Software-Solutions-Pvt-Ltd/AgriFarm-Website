@@ -245,6 +245,39 @@ export function resolveNumericUserId(
   return null;
 }
 
+const pendingPhotoBlobs = new Map<string, Blob>();
+let pendingPhotoSeq = 0;
+
+export function registerPendingPhotoBlob(blob: Blob): string {
+  pendingPhotoSeq += 1;
+  const key = `profile-photo-${Date.now()}-${pendingPhotoSeq}`;
+  pendingPhotoBlobs.set(key, blob);
+  return key;
+}
+
+export function consumePendingPhotoBlob(key?: string | null): Blob | null {
+  if (!key) return null;
+  const blob = pendingPhotoBlobs.get(key) ?? null;
+  pendingPhotoBlobs.delete(key);
+  return blob;
+}
+
+export function releasePendingPhotoBlob(key?: string | null): void {
+  if (!key) return;
+  pendingPhotoBlobs.delete(key);
+}
+
+export function resolveProfilePhotoUrl(rawUrl?: unknown): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('blob:')) return '';
+  if (/^(https?:\/\/|data:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${AUTH_API_BASE_URL}${normalizedPath}`;
+}
+
 /**
  * Normalizes backend user objects (register / verify-otp / profile / JWT claims) into UI UserProfile.
  */
@@ -284,6 +317,8 @@ export function mapApiUserToProfile(
   const email = apiObj.email || registerFallback?.email || '';
   const cropId =
     parseOptionalCropId(apiObj.crop_id) ?? parseOptionalCropId(registerFallback?.crop_id);
+  const stateId = parseOptionalCropId(apiObj.state_id ?? apiObj.stateId);
+  const districtId = parseOptionalCropId(apiObj.district_id ?? apiObj.districtId);
   const primaryCrop =
     typeof apiObj.primary_crop === 'string' && apiObj.primary_crop.trim()
       ? apiObj.primary_crop.trim()
@@ -304,7 +339,7 @@ export function mapApiUserToProfile(
       : country && country !== 'India'
         ? country
         : USER_PROFILE.location;
-  const stationCity = village || district || (country !== 'India' ? country : 'Guntur');
+  const stationCity = village || district || state || country || 'India';
   const formattedPhone = formatPhoneForDisplay(rawMobile, detectedCountry.iso);
   const nationalDigits = extractNationalDigits(rawMobile, detectedCountry.iso);
 
@@ -318,13 +353,38 @@ export function mapApiUserToProfile(
   const rawIdStr = String(rawIdCandidate);
 
   const avatarCandidate =
-    typeof apiObj.photo_url === 'string' && apiObj.photo_url.trim()
-      ? apiObj.photo_url.trim()
-      : typeof apiObj.photoUrl === 'string' && apiObj.photoUrl.trim()
-        ? apiObj.photoUrl.trim()
-        : typeof apiObj.avatar === 'string' && apiObj.avatar.trim()
-          ? apiObj.avatar.trim()
-          : '';
+    resolveProfilePhotoUrl(apiObj.photo_url) ||
+    resolveProfilePhotoUrl(apiObj.photoUrl) ||
+    resolveProfilePhotoUrl(apiObj.avatar);
+
+  const imdDistrictIdRaw = apiObj.imd_district_id ?? apiObj.imdDistrictId;
+  const imdDistrictId =
+    imdDistrictIdRaw !== undefined &&
+    imdDistrictIdRaw !== null &&
+    String(imdDistrictIdRaw).trim() !== ''
+      ? String(imdDistrictIdRaw).trim()
+      : undefined;
+
+  const cityForecastRaw =
+    apiObj.city_forecast_station_code ?? apiObj.cityForecastStationCode;
+  const cityForecastStationCode =
+    cityForecastRaw !== undefined &&
+    cityForecastRaw !== null &&
+    String(cityForecastRaw).trim() !== ''
+      ? String(cityForecastRaw).trim()
+      : undefined;
+
+  const imdStationRaw =
+    apiObj.imd_station_id ??
+    apiObj.imdStationId ??
+    apiObj.current_weather_station_id ??
+    apiObj.station_id;
+  const imdStationId =
+    imdStationRaw !== undefined &&
+    imdStationRaw !== null &&
+    String(imdStationRaw).trim() !== ''
+      ? String(imdStationRaw).trim()
+      : undefined;
 
   return {
     id: `farmer-${rawIdStr}`,
@@ -338,12 +398,17 @@ export function mapApiUserToProfile(
     location,
     country,
     state: state || undefined,
+    ...(stateId ? { stateId } : {}),
     district: district || undefined,
+    ...(districtId ? { districtId } : {}),
     village: village || undefined,
     pincode: pincode || undefined,
     cropId,
     ...(primaryCrop ? { primaryCrop } : {}),
     ...(hasCoords ? { latitude: latCandidate, longitude: lngCandidate } : {}),
+    ...(imdDistrictId ? { imdDistrictId } : {}),
+    ...(cityForecastStationCode ? { cityForecastStationCode } : {}),
+    ...(imdStationId ? { imdStationId } : {}),
     station: apiObj.station || `Ag-Weather Station • ${stationCity}`,
     kisanId:
       apiObj.kisanId ||
