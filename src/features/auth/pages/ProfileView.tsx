@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { ActiveTab, UpdateProfileRequestPayload, UserProfile } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
-import UserIcon from '../../../shared/Assets/account.png';
+import UserIcon from '../../../Assets/App_Assets/account.png';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import {
