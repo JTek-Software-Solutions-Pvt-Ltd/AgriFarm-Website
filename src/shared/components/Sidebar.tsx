@@ -8,7 +8,6 @@ import { ActiveTab } from '../types';
 import { PUBLIC_PLATFORM_ASSETS } from '../data/mockData';
 import { useTranslation } from '../i18n';
 import { useAppSelector } from '../../app/store/hooks';
-import { selectCalendarTasks } from '../../app/store/uiSlice';
 import { selectAuthUser, selectIsAuthenticated } from '../../features/auth';
 import { selectWeatherUi } from '../../features/weather';
 import {
@@ -44,10 +43,8 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   const { t } = useTranslation();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
-  const { current, forecast } = useAppSelector(selectWeatherUi);
-  const calendarTasks = useAppSelector(selectCalendarTasks);
+  const { current, forecast, location } = useAppSelector(selectWeatherUi);
 
-  const pendingTaskCount = calendarTasks.filter((task) => !task.isCompleted).length;
   const isSevereWeather = Boolean(
     (current && (current.weather_code >= 95 || current.wind_gusts_10m >= 40 || current.rain >= 15)) ||
       forecast.some((d) => d.precipitation_sum >= 30 || d.wind_speed_10m_max >= 38)
@@ -74,10 +71,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
       id: 'crop-calendar',
       label: t('nav.cropCalendar'),
       icon: <Calendar className="w-[18px] h-[18px]" />,
-      badge:
-        isAuthenticated && pendingTaskCount > 0
-          ? `${pendingTaskCount} ${pendingTaskCount === 1 ? 'Task' : 'Tasks'}`
-          : undefined,
     },
     {
       id: 'diseases-library',
@@ -248,7 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                   key={isAuthenticated ? 'auth-loc' : 'guest-loc'}
                   className="text-[9px] font-bold text-white tracking-wide"
                 >
-                  {isAuthenticated && user ? user.location : 'Andhra & Telangana Basin'}
+                  {isAuthenticated && user ? user.location : location.label}
                 </span>
               </div>
             </div>

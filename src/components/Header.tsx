@@ -6,7 +6,7 @@
 import React, { memo, useState } from 'react';
 import { ActiveTab, Language } from '../types';
 import { useTranslation } from '../context/LanguageContext';
-import UserIcon from "../Assets/AppAssets/account.png";
+import UserIcon from "../Assets/account.png";
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
   logout,

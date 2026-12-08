@@ -16,10 +16,23 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
-import { ActiveTab, UpdateProfileRequestPayload, UserProfile } from '../../../shared/types';
+import {
+  ActiveTab,
+  LocationDistrictItem,
+  LocationStateItem,
+  LocationVillageItem,
+  UpdateProfileRequestPayload,
+  UserProfile,
+} from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
-import UserIcon from '../../../Assets/App_Assets/account.png';
+import UserIcon from '../../../assets/account.png';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
+import {
+  fetchDistrictListApi,
+  fetchStateListApi,
+  fetchVillageListApi,
+  matchLocationByName,
+} from '../../../shared/services/locationApi';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import {
   fetchCropList,
@@ -35,7 +48,6 @@ import {
 import {
   COUNTRY_OPTIONS,
   DEFAULT_COUNTRY_ISO,
-  REGISTRATION_CROP_OPTIONS,
   findCountryByName,
   isValidE164Mobile,
   normalizeFullPhone,
@@ -54,9 +66,9 @@ interface ProfileViewProps {
 
 interface ProfileFormState {
   name: string;
-  email: string;
   mobile: string;
   cropId: number;
+  farmHolding: string;
   country: string;
   state: string;
   district: string;
@@ -70,9 +82,9 @@ interface ProfileFormState {
 function buildInitialFormState(user: UserProfile): ProfileFormState {
   return {
     name: user.name || '',
-    email: user.email || '',
     mobile: user.phone || '',
     cropId: user.cropId || 1,
+    farmHolding: user.holding || '',
     country: user.country || 'India',
     state: user.state || '',
     district: user.district || '',
@@ -106,6 +118,18 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
   const isDirtyRef = useRef(false);
 
+  const [statesList, setStatesList] = useState<LocationStateItem[]>([]);
+  const [statesLoading, setStatesLoading] = useState(false);
+  const [districtsList, setDistrictsList] = useState<LocationDistrictItem[]>([]);
+  const [districtsLoading, setDistrictsLoading] = useState(false);
+  const [villagesList, setVillagesList] = useState<LocationVillageItem[]>([]);
+  const [villagesLoading, setVillagesLoading] = useState(false);
+  const [selectedStateId, setSelectedStateId] = useState<number | undefined>(() => user?.stateId);
+  const [selectedDistrictId, setSelectedDistrictId] = useState<number | undefined>(
+    () => user?.districtId
+  );
+  const [customVillageMode, setCustomVillageMode] = useState(false);
+
   const revokeAvatarObjectUrl = useCallback(() => {
     if (avatarObjectUrlRef.current) {
       URL.revokeObjectURL(avatarObjectUrlRef.current);
@@ -137,6 +161,8 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       revokeAvatarObjectUrl();
       setAvatarFile(null);
       setForm(null);
+      setSelectedStateId(undefined);
+      setSelectedDistrictId(undefined);
       return;
     }
     const switchedUser = prevUserIdRef.current !== user.id;
@@ -145,16 +171,124 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       revokeAvatarObjectUrl();
       setAvatarFile(null);
       setForm(buildInitialFormState(user));
+      setSelectedStateId(user.stateId);
+      setSelectedDistrictId(user.districtId);
+      setCustomVillageMode(false);
       setErrorMsg(null);
     }
   }, [user, revokeAvatarObjectUrl]);
 
-  const cropOptions = useMemo(() => {
-    const base = crops.length > 0 ? crops : REGISTRATION_CROP_OPTIONS;
-    if (user?.cropId && user?.primaryCrop && !base.some((c) => c.id === user.cropId)) {
-      return [...base, { id: user.cropId, label: user.primaryCrop }];
+  const isIndiaSelected = useMemo(
+    () => (form?.country || 'India').trim().toLowerCase() === 'india',
+    [form?.country]
+  );
+
+  // Fetch live States when India is selected
+  useEffect(() => {
+    if (!isIndiaSelected) {
+      setStatesList([]);
+      return;
     }
-    return base;
+    const controller = new AbortController();
+    setStatesLoading(true);
+    fetchStateListApi(1, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setStatesList(list);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setStatesList([]);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setStatesLoading(false);
+      });
+    return () => controller.abort();
+  }, [isIndiaSelected]);
+
+  // Auto-resolve stateId from form.state when statesList loads
+  useEffect(() => {
+    if (!isIndiaSelected || statesList.length === 0) return;
+    if (selectedStateId && statesList.some((s) => s.id === selectedStateId)) return;
+    const matched = matchLocationByName(statesList, form?.state);
+    if (matched) {
+      setSelectedStateId(matched.id);
+    }
+  }, [form?.state, isIndiaSelected, selectedStateId, statesList]);
+
+  // Fetch live Districts when selectedStateId changes
+  useEffect(() => {
+    if (!isIndiaSelected || !selectedStateId) {
+      setDistrictsList([]);
+      return;
+    }
+    const controller = new AbortController();
+    setDistrictsLoading(true);
+    fetchDistrictListApi(selectedStateId, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setDistrictsList(list);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setDistrictsList([]);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDistrictsLoading(false);
+      });
+    return () => controller.abort();
+  }, [isIndiaSelected, selectedStateId]);
+
+  // Auto-resolve districtId from form.district when districtsList loads
+  useEffect(() => {
+    if (!isIndiaSelected || districtsList.length === 0) return;
+    if (selectedDistrictId && districtsList.some((d) => d.id === selectedDistrictId)) return;
+    const matched = matchLocationByName(districtsList, form?.district);
+    if (matched) {
+      setSelectedDistrictId(matched.id);
+    }
+  }, [districtsList, form?.district, isIndiaSelected, selectedDistrictId]);
+
+  // Fetch live Villages when selectedDistrictId changes
+  useEffect(() => {
+    if (!isIndiaSelected || !selectedDistrictId) {
+      setVillagesList([]);
+      return;
+    }
+    const controller = new AbortController();
+    setVillagesLoading(true);
+    fetchVillageListApi(selectedDistrictId, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setVillagesList(list);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setVillagesList([]);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setVillagesLoading(false);
+      });
+    return () => controller.abort();
+  }, [isIndiaSelected, selectedDistrictId]);
+
+  const cropOptions = useMemo(() => {
+    if (crops.length > 0) {
+      if (user?.cropId && user?.primaryCrop && !crops.some((c) => c.id === user.cropId)) {
+        return [...crops, { id: user.cropId, label: user.primaryCrop }];
+      }
+      return crops;
+    }
+    if (user?.cropId && user?.primaryCrop) {
+      return [{ id: user.cropId, label: user.primaryCrop }];
+    }
+    return [];
   }, [crops, user?.cropId, user?.primaryCrop]);
 
   const isDirty = useMemo(() => {
@@ -163,9 +297,9 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
     const base = buildInitialFormState(user);
     return (
       form.name !== base.name ||
-      form.email !== base.email ||
       form.mobile !== base.mobile ||
       form.cropId !== base.cropId ||
+      form.farmHolding !== base.farmHolding ||
       form.country !== base.country ||
       form.state !== base.state ||
       form.district !== base.district ||
@@ -249,12 +383,21 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         source: 'gps' as const,
       };
 
+      const matchedGpsState = matchLocationByName(statesList, detected.state);
+      if (matchedGpsState) {
+        setSelectedStateId(matchedGpsState.id);
+      } else {
+        setSelectedStateId(undefined);
+      }
+      setSelectedDistrictId(undefined);
+      setCustomVillageMode(false);
+
       setForm((prev) =>
         prev
           ? {
               ...prev,
               country: detected.country || prev.country || 'India',
-              state: detected.state || prev.state,
+              state: matchedGpsState?.name || detected.state || prev.state,
               district: detected.district || prev.district,
               village: detected.village || prev.village,
               pincode: detected.pincode || prev.pincode,
@@ -283,13 +426,16 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
     } finally {
       setLocatingGps(false);
     }
-  }, [dispatch, locatingGps, syncWeatherOnSave, t]);
+  }, [dispatch, locatingGps, statesList, syncWeatherOnSave, t]);
 
   const handleDiscard = useCallback(() => {
     if (!user) return;
     revokeAvatarObjectUrl();
     setAvatarFile(null);
     setForm(buildInitialFormState(user));
+    setSelectedStateId(user.stateId);
+    setSelectedDistrictId(user.districtId);
+    setCustomVillageMode(false);
     setErrorMsg(null);
     setSuccessMsg(null);
   }, [revokeAvatarObjectUrl, user]);
@@ -302,12 +448,6 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       const trimmedName = form.name.trim();
       if (trimmedName.length < 2) {
         setErrorMsg('Please enter your full name (at least 2 characters).');
-        return;
-      }
-
-      const trimmedEmail = form.email.trim();
-      if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        setErrorMsg('Please enter a valid email address.');
         return;
       }
 
@@ -353,17 +493,72 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       const resolvedPayloadUserId =
         (user.rawId || user.id.replace(/^farmer-/, '')).trim() || undefined;
 
+      const selectedStateObj =
+        (selectedStateId ? statesList.find((s) => s.id === selectedStateId) : undefined) ||
+        matchLocationByName(statesList, nextState);
+      const selectedDistrictObj =
+        (selectedDistrictId ? districtsList.find((d) => d.id === selectedDistrictId) : undefined) ||
+        matchLocationByName(districtsList, nextDistrict);
+      const selectedVillageObj = nextVillage
+        ? villagesList.find((v) => v.name.toLowerCase() === nextVillage.toLowerCase())
+        : undefined;
+
+      const resolvedStateId = selectedStateObj?.id ?? selectedStateId;
+      const numericFallbackStateCode =
+        !selectedStateObj &&
+        resolvedStateId &&
+        user.stateId === resolvedStateId &&
+        user.stateCode &&
+        /^\d+$/.test(user.stateCode.trim()) &&
+        Number(user.stateCode.trim()) > 0
+          ? user.stateCode.trim()
+          : undefined;
+      const resolvedStateCode =
+        typeof selectedStateObj?.lgd_code === 'number' &&
+        Number.isInteger(selectedStateObj.lgd_code) &&
+        selectedStateObj.lgd_code > 0
+          ? String(selectedStateObj.lgd_code)
+          : numericFallbackStateCode;
+
+      const resolvedDistrictId = selectedDistrictObj?.id ?? selectedDistrictId;
+      const numericFallbackDistrictCode =
+        !selectedDistrictObj &&
+        resolvedDistrictId &&
+        user.districtId === resolvedDistrictId &&
+        user.districtCode &&
+        /^\d+$/.test(user.districtCode.trim()) &&
+        Number(user.districtCode.trim()) > 0
+          ? user.districtCode.trim()
+          : undefined;
+      const resolvedDistrictCode =
+        typeof selectedDistrictObj?.lgd_code === 'number' &&
+        Number.isInteger(selectedDistrictObj.lgd_code) &&
+        selectedDistrictObj.lgd_code > 0
+          ? String(selectedDistrictObj.lgd_code)
+          : numericFallbackDistrictCode;
+      const resolvedVillageId =
+        selectedVillageObj?.id ??
+        (nextVillage && user.village && nextVillage.toLowerCase() === user.village.toLowerCase()
+          ? user.villageId
+          : undefined);
+
       const apiPayload: UpdateProfileRequestPayload = {
         ...(resolvedPayloadUserId ? { userId: resolvedPayloadUserId } : {}),
         full_name: trimmedName,
         photo_url: !avatarFile && !removePhoto && persistedAvatar ? persistedAvatar : null,
-        email: trimmedEmail || null,
+        email: null,
         mobile: normalizedMobile,
         crop_id: Number(form.cropId) || 1,
+        farm_holding: form.farmHolding.trim(),
         country: nextCountry,
         state: nextState,
+        ...(resolvedStateId ? { state_id: resolvedStateId } : {}),
+        ...(resolvedStateCode ? { state_code: resolvedStateCode } : {}),
         district: nextDistrict,
+        ...(resolvedDistrictId ? { district_id: resolvedDistrictId } : {}),
+        ...(resolvedDistrictCode ? { district_code: resolvedDistrictCode } : {}),
         ...(nextVillage ? { village: nextVillage } : {}),
+        ...(resolvedVillageId ? { village_id: resolvedVillageId } : {}),
         pincode: trimmedPin,
         latitude: hasExplicitCoords ? form.latitude! : null,
         longitude: hasExplicitCoords ? form.longitude! : null,
@@ -380,6 +575,11 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
             removePhoto,
             localOverrides: {
               primaryCrop: selectedCropName,
+              ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
+              ...(resolvedStateCode ? { stateCode: resolvedStateCode } : {}),
+              ...(resolvedDistrictId ? { districtId: resolvedDistrictId } : {}),
+              ...(resolvedDistrictCode ? { districtCode: resolvedDistrictCode } : {}),
+              ...(resolvedVillageId ? { villageId: resolvedVillageId } : {}),
             },
           })
         ).unwrap();
@@ -477,12 +677,17 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       avatarFile,
       cropOptions,
       dispatch,
+      districtsList,
       form,
       profileUpdating,
       revokeAvatarObjectUrl,
+      selectedDistrictId,
+      selectedStateId,
+      statesList,
       syncWeatherOnSave,
       t,
       user,
+      villagesList,
     ]
   );
 
@@ -640,6 +845,23 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
 
             <div>
               <label
+                htmlFor="profile-phone"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                {t('auth.mobileLabel')}
+              </label>
+              <input
+                id="profile-phone"
+                type="tel"
+                value={form.mobile}
+                onChange={(e) => updateField('mobile', e.target.value)}
+                placeholder="+919876543210"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label
                 htmlFor="profile-crop"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
@@ -662,34 +884,17 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
 
             <div>
               <label
-                htmlFor="profile-phone"
+                htmlFor="profile-farm-holding"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                {t('auth.mobileLabel')}
+                Farm Holding
               </label>
               <input
-                id="profile-phone"
-                type="tel"
-                value={form.mobile}
-                onChange={(e) => updateField('mobile', e.target.value)}
-                placeholder="+919876543210"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-email"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                {t('auth.emailLabel')}
-              </label>
-              <input
-                id="profile-email"
-                type="email"
-                value={form.email}
-                onChange={(e) => updateField('email', e.target.value)}
-                placeholder={t('auth.emailPlaceholder')}
+                id="profile-farm-holding"
+                type="text"
+                value={form.farmHolding}
+                onChange={(e) => updateField('farmHolding', e.target.value)}
+                placeholder="e.g. 2.5 Acres"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
               />
             </div>
@@ -733,7 +938,27 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               <select
                 id="profile-country"
                 value={form.country}
-                onChange={(e) => updateField('country', e.target.value)}
+                onChange={(e) => {
+                  const nextCountry = e.target.value;
+                  setSelectedStateId(undefined);
+                  setSelectedDistrictId(undefined);
+                  setCustomVillageMode(false);
+                  setForm((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          country: nextCountry,
+                          state: '',
+                          district: '',
+                          village: '',
+                          latitude: undefined,
+                          longitude: undefined,
+                        }
+                      : prev
+                  );
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
               >
                 {COUNTRY_OPTIONS.map((c) => (
@@ -751,14 +976,53 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               >
                 {t('auth.stateLabel')}
               </label>
-              <input
-                id="profile-state"
-                type="text"
-                value={form.state}
-                onChange={(e) => updateField('state', e.target.value)}
-                placeholder="e.g. Andhra Pradesh"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
-              />
+              {isIndiaSelected && statesList.length > 0 ? (
+                <select
+                  id="profile-state"
+                  value={selectedStateId ?? ''}
+                  disabled={statesLoading}
+                  onChange={(e) => {
+                    const nextId = e.target.value ? Number(e.target.value) : undefined;
+                    const found = statesList.find((s) => s.id === nextId);
+                    setSelectedStateId(nextId);
+                    setSelectedDistrictId(undefined);
+                    setCustomVillageMode(false);
+                    setForm((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            state: found?.name || '',
+                            district: '',
+                            village: '',
+                            latitude: undefined,
+                            longitude: undefined,
+                          }
+                        : prev
+                    );
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
+                >
+                  <option value="">
+                    {statesLoading ? 'Loading states...' : 'Select state'}
+                  </option>
+                  {statesList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="profile-state"
+                  type="text"
+                  value={form.state}
+                  onChange={(e) => updateField('state', e.target.value)}
+                  placeholder={isIndiaSelected && statesLoading ? 'Loading states...' : 'Enter state'}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
+                />
+              )}
             </div>
 
             <div>
@@ -768,31 +1032,140 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               >
                 {t('auth.districtLabel')}
               </label>
-              <input
-                id="profile-district"
-                type="text"
-                value={form.district}
-                onChange={(e) => updateField('district', e.target.value)}
-                placeholder="e.g. Guntur"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
-              />
+              {isIndiaSelected && (districtsList.length > 0 || Boolean(selectedStateId)) ? (
+                <select
+                  id="profile-district"
+                  value={selectedDistrictId ?? ''}
+                  disabled={!selectedStateId || districtsLoading}
+                  onChange={(e) => {
+                    const nextId = e.target.value ? Number(e.target.value) : undefined;
+                    const found = districtsList.find((d) => d.id === nextId);
+                    setSelectedDistrictId(nextId);
+                    setCustomVillageMode(false);
+                    setForm((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            district: found?.name || '',
+                            village: '',
+                            latitude: undefined,
+                            longitude: undefined,
+                          }
+                        : prev
+                    );
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer disabled:opacity-60"
+                >
+                  <option value="">
+                    {districtsLoading
+                      ? 'Loading districts...'
+                      : !selectedStateId
+                        ? 'Select state first'
+                        : 'Select district'}
+                  </option>
+                  {districtsList.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="profile-district"
+                  type="text"
+                  value={form.district}
+                  onChange={(e) => updateField('district', e.target.value)}
+                  placeholder="Enter district"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
+                />
+              )}
             </div>
 
             <div>
-              <label
-                htmlFor="profile-village"
-                className="block text-xs font-semibold text-slate-700 mb-1.5"
-              >
-                {t('auth.villageLabel')}
-              </label>
-              <input
-                id="profile-village"
-                type="text"
-                value={form.village}
-                onChange={(e) => updateField('village', e.target.value)}
-                placeholder="e.g. Tenali"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
-              />
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="profile-village"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  {t('auth.villageLabel')}
+                </label>
+                {isIndiaSelected && villagesList.length > 0 && customVillageMode && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomVillageMode(false)}
+                    className="text-[11px] font-semibold text-[#175638] hover:underline cursor-pointer"
+                  >
+                    Select from list
+                  </button>
+                )}
+              </div>
+              {isIndiaSelected && !customVillageMode && villagesList.length > 0 ? (
+                <select
+                  id="profile-village"
+                  value={
+                    villagesList.some(
+                      (v) => v.name.toLowerCase() === form.village.trim().toLowerCase()
+                    )
+                      ? villagesList.find(
+                          (v) => v.name.toLowerCase() === form.village.trim().toLowerCase()
+                        )!.name
+                      : form.village
+                        ? '__custom_saved__'
+                        : ''
+                  }
+                  disabled={!selectedDistrictId || villagesLoading}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__custom__') {
+                      setCustomVillageMode(true);
+                      return;
+                    }
+                    if (val === '__custom_saved__') return;
+                    setForm((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            village: val,
+                            latitude: undefined,
+                            longitude: undefined,
+                          }
+                        : prev
+                    );
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer disabled:opacity-60"
+                >
+                  <option value="">
+                    {villagesLoading ? 'Loading villages...' : 'Select village'}
+                  </option>
+                  {form.village &&
+                    !villagesList.some(
+                      (v) => v.name.toLowerCase() === form.village.trim().toLowerCase()
+                    ) && (
+                      <option value="__custom_saved__">{form.village}</option>
+                    )}
+                  {villagesList.map((v) => (
+                    <option key={v.id} value={v.name}>
+                      {v.name}
+                    </option>
+                  ))}
+                  <option value="__custom__">Other (Enter manually)</option>
+                </select>
+              ) : (
+                <input
+                  id="profile-village"
+                  type="text"
+                  value={form.village}
+                  onChange={(e) => updateField('village', e.target.value)}
+                  placeholder={
+                    villagesLoading ? 'Loading villages...' : 'Enter village / town'
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
+                />
+              )}
             </div>
 
             <div>
@@ -807,7 +1180,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 type="text"
                 value={form.pincode}
                 onChange={(e) => updateField('pincode', e.target.value)}
-                placeholder="e.g. 522001"
+                placeholder={isIndiaSelected ? '6-digit pincode' : 'Postal code'}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
               />
             </div>

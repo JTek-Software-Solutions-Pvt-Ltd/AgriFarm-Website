@@ -45,6 +45,9 @@ export const CHAT_HISTORY_DETAIL_PATH = (sessionId: string) =>
   `/ai/api/v1/chat/history/${encodeURIComponent(sessionId)}`;
 export const VOICE_WS_PATH = '/ai/api/v1/voice/ws';
 export const NEAREST_MANDIS_API_PATH = '/api/cropPrice/nearest-mandis';
+export const LOCATION_STATE_LIST_PATH = '/api/location/stateList';
+export const LOCATION_DISTRICT_LIST_PATH = '/api/location/districtList';
+export const LOCATION_VILLAGE_LIST_PATH = '/api/location/villageList';
 export const VOICE_WS_BACKEND_URL = `wss://apim-kisandost-dev.azure-api.net${VOICE_WS_PATH}`;
 
 /**

@@ -10,7 +10,6 @@ import {
   Loader2,
   X,
   Navigation,
-  Check,
   AlertCircle,
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
@@ -23,11 +22,23 @@ import {
 import { syncProfileWithLocation } from '../../auth/store/authSlice';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import {
-  QUICK_AG_HUBS,
+  fetchDistrictListApi,
+  fetchStateListApi,
+  fetchVillageListApi,
+  matchLocationByName,
+} from '../../../shared/services/locationApi';
+import {
+  formatLocationLabel,
+  geocodeAddressText,
   reverseGeocodeCoordinates,
   searchLocationsByQuery,
 } from '../services/weatherApi';
-import { WeatherLocation } from '../../../shared/types';
+import {
+  LocationDistrictItem,
+  LocationStateItem,
+  LocationVillageItem,
+  WeatherLocation,
+} from '../../../shared/types';
 
 const COORD_INPUT_REGEX = /^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/;
 
@@ -39,9 +50,20 @@ export const LocationModal: React.FC = memo(() => {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [applyingRegion, setApplyingRegion] = useState(false);
   const [searchResults, setSearchResults] = useState<WeatherLocation[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [statesList, setStatesList] = useState<LocationStateItem[]>([]);
+  const [statesLoading, setStatesLoading] = useState(false);
+  const [districtsList, setDistrictsList] = useState<LocationDistrictItem[]>([]);
+  const [districtsLoading, setDistrictsLoading] = useState(false);
+  const [villagesList, setVillagesList] = useState<LocationVillageItem[]>([]);
+  const [villagesLoading, setVillagesLoading] = useState(false);
+  const [selectedStateId, setSelectedStateId] = useState<number | undefined>(undefined);
+  const [selectedDistrictId, setSelectedDistrictId] = useState<number | undefined>(undefined);
+  const [selectedVillageName, setSelectedVillageName] = useState<string>('');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -54,6 +76,81 @@ export const LocationModal: React.FC = memo(() => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, dispatch]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
+    setStatesLoading(true);
+    fetchStateListApi(1, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setStatesList(list);
+          if (currentLocation.state) {
+            const matched = matchLocationByName(list, currentLocation.state);
+            if (matched) setSelectedStateId((prev) => prev ?? matched.id);
+          }
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStatesList([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setStatesLoading(false);
+      });
+    return () => controller.abort();
+  }, [currentLocation.state, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !selectedStateId) {
+      setDistrictsList([]);
+      return;
+    }
+    const controller = new AbortController();
+    setDistrictsLoading(true);
+    fetchDistrictListApi(selectedStateId, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setDistrictsList(list);
+          if (currentLocation.district) {
+            const matched = matchLocationByName(list, currentLocation.district);
+            if (matched) setSelectedDistrictId((prev) => prev ?? matched.id);
+          }
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDistrictsList([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDistrictsLoading(false);
+      });
+    return () => controller.abort();
+  }, [currentLocation.district, isOpen, selectedStateId]);
+
+  useEffect(() => {
+    if (!isOpen || !selectedDistrictId) {
+      setVillagesList([]);
+      return;
+    }
+    const controller = new AbortController();
+    setVillagesLoading(true);
+    fetchVillageListApi(selectedDistrictId, controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) {
+          setVillagesList(list);
+          if (currentLocation.village) {
+            const matched = matchLocationByName(list, currentLocation.village);
+            if (matched) setSelectedVillageName((prev) => prev || matched.name);
+          }
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setVillagesList([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setVillagesLoading(false);
+      });
+    return () => controller.abort();
+  }, [currentLocation.village, isOpen, selectedDistrictId]);
 
   const handleClose = useCallback(() => {
     dispatch(closeLocationModal());
@@ -148,6 +245,54 @@ export const LocationModal: React.FC = memo(() => {
     },
     [query]
   );
+
+  const handleApplyRegionSelection = useCallback(async () => {
+    const st = statesList.find((s) => s.id === selectedStateId);
+    const dist = districtsList.find((d) => d.id === selectedDistrictId);
+    if (!st || !dist) {
+      setErrorMsg('Please select a state and district.');
+      return;
+    }
+    setErrorMsg(null);
+    setApplyingRegion(true);
+    try {
+      const village = selectedVillageName.trim() || undefined;
+      let resolved: WeatherLocation | null = null;
+      if (village) {
+        resolved = await geocodeAddressText(`${village}, ${dist.name}, ${st.name}, India`);
+      }
+      if (!resolved) {
+        resolved = await geocodeAddressText(`${dist.name}, ${st.name}, India`);
+      }
+      if (!resolved) {
+        resolved = await geocodeAddressText(`${st.name}, India`);
+      }
+      if (!resolved) {
+        setErrorMsg(`Could not resolve map coordinates for ${village || dist.name}, ${st.name}.`);
+        return;
+      }
+      handleSelectLocation({
+        ...resolved,
+        country: 'India',
+        state: st.name,
+        district: dist.name,
+        village: village || dist.name,
+        label: formatLocationLabel({
+          village: village || dist.name,
+          district: dist.name,
+          state: st.name,
+          country: 'India',
+          latitude: resolved.latitude,
+          longitude: resolved.longitude,
+        }),
+        source: 'manual',
+      });
+    } catch {
+      setErrorMsg('Unable to resolve coordinates for this location right now.');
+    } finally {
+      setApplyingRegion(false);
+    }
+  }, [districtsList, handleSelectLocation, selectedDistrictId, selectedStateId, selectedVillageName, statesList]);
 
   if (!isOpen) return null;
 
@@ -274,33 +419,111 @@ export const LocationModal: React.FC = memo(() => {
             </div>
           )}
 
-          <div className="space-y-2 pt-2 border-t border-slate-100">
-            <div className="text-[11px] font-semibold text-slate-500">Popular Farming Regions</div>
-            <div className="grid grid-cols-2 gap-2">
-              {QUICK_AG_HUBS.map((hub) => {
-                const isSelected =
-                  Math.abs(hub.latitude - currentLocation.latitude) < 0.01 &&
-                  Math.abs(hub.longitude - currentLocation.longitude) < 0.01;
-                return (
-                  <button
-                    key={hub.label}
-                    type="button"
-                    onClick={() => handleSelectLocation(hub)}
-                    className={`text-left px-3 py-2 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#F0F7F2] border-[#113E2E] text-[#113E2E]'
-                        : 'bg-white border-[#e5ebe7] hover:bg-[#F8FAF7] text-slate-800'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold truncate">{hub.village || hub.label}</div>
-                      <div className="text-[11px] text-slate-500 truncate">{hub.state}</div>
-                    </div>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-[#113E2E] shrink-0" />}
-                  </button>
-                );
-              })}
+          <div className="space-y-3 pt-2 border-t border-slate-100">
+            <div className="text-[11px] font-semibold text-slate-500">
+              Select by State, District &amp; Village
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label htmlFor="loc-modal-state" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  State
+                </label>
+                <select
+                  id="loc-modal-state"
+                  value={selectedStateId ?? ''}
+                  disabled={statesLoading || applyingRegion}
+                  onChange={(e) => {
+                    const nextId = e.target.value ? Number(e.target.value) : undefined;
+                    setSelectedStateId(nextId);
+                    setSelectedDistrictId(undefined);
+                    setSelectedVillageName('');
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs font-medium text-slate-900 cursor-pointer"
+                >
+                  <option value="">{statesLoading ? 'Loading states...' : 'Select state'}</option>
+                  {statesList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="loc-modal-district" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  District
+                </label>
+                <select
+                  id="loc-modal-district"
+                  value={selectedDistrictId ?? ''}
+                  disabled={!selectedStateId || districtsLoading || applyingRegion}
+                  onChange={(e) => {
+                    const nextId = e.target.value ? Number(e.target.value) : undefined;
+                    setSelectedDistrictId(nextId);
+                    setSelectedVillageName('');
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs font-medium text-slate-900 cursor-pointer disabled:opacity-60"
+                >
+                  <option value="">
+                    {districtsLoading
+                      ? 'Loading districts...'
+                      : !selectedStateId
+                        ? 'Select state first'
+                        : 'Select district'}
+                  </option>
+                  {districtsList.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {villagesList.length > 0 && (
+              <div>
+                <label htmlFor="loc-modal-village" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Village (Optional)
+                </label>
+                <select
+                  id="loc-modal-village"
+                  value={selectedVillageName}
+                  disabled={!selectedDistrictId || villagesLoading || applyingRegion}
+                  onChange={(e) => {
+                    setSelectedVillageName(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs font-medium text-slate-900 cursor-pointer"
+                >
+                  <option value="">
+                    {villagesLoading ? 'Loading villages...' : 'All villages in district'}
+                  </option>
+                  {villagesList.map((v) => (
+                    <option key={v.id} value={v.name}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleApplyRegionSelection}
+              disabled={!selectedStateId || !selectedDistrictId || applyingRegion || locating || searching}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#F0F7F2] hover:bg-[#e1efe6] disabled:opacity-50 text-[#113E2E] text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {applyingRegion ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Resolving location...</span>
+                </>
+              ) : (
+                <span>Apply Selected Region</span>
+              )}
+            </button>
           </div>
         </div>
       </div>

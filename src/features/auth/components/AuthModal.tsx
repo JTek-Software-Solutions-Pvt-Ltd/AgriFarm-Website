@@ -36,14 +36,24 @@ import {
   formatPhoneForDisplay,
   isValidNationalMobile,
   normalizeFullPhone,
-  REGISTRATION_CROP_OPTIONS,
 } from '../services/authApi';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
+import {
+  fetchDistrictListApi,
+  fetchStateListApi,
+  fetchVillageListApi,
+  matchLocationByName,
+} from '../../../shared/services/locationApi';
 import { setWeatherLocation } from '../../weather/store/weatherSlice';
 import { formatLocationLabel } from '../../weather/services/weatherApi';
-import { RegisterRequestPayload } from '../../../shared/types';
+import {
+  LocationDistrictItem,
+  LocationStateItem,
+  LocationVillageItem,
+  RegisterRequestPayload,
+} from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
-import LogoImage from '../../../Assets/Sira_hub.png';
+import LogoImage from '../../../assets/Sira_hub.png';
 
 interface MobileStepProps {
   initialPhone: string;
@@ -315,10 +325,7 @@ const PrimaryCropSelect = memo<PrimaryCropSelectProps>(
       }
     }, [dispatch, cropsLoaded, cropsLoading, cropsError]);
 
-    const options = useMemo(
-      () => (crops.length > 0 ? crops : REGISTRATION_CROP_OPTIONS),
-      [crops]
-    );
+    const options = crops;
 
     useEffect(() => {
       if (crops.length > 0 && !crops.some((c) => c.id === value)) {
@@ -328,7 +335,7 @@ const PrimaryCropSelect = memo<PrimaryCropSelectProps>(
 
     const effectiveValue = options.some((c) => c.id === value)
       ? value
-      : (options[0]?.id ?? 1);
+      : (options[0]?.id ?? '');
 
     return (
       <div>
@@ -338,12 +345,19 @@ const PrimaryCropSelect = memo<PrimaryCropSelectProps>(
         <select
           id="reg-crop"
           value={effectiveValue}
-          disabled={disabled || (cropsLoading && crops.length === 0)}
-          onChange={(e) => onChange(Number(e.target.value))}
+          disabled={disabled || cropsLoading || options.length === 0}
+          onChange={(e) => {
+            const nextVal = Number(e.target.value);
+            if (Number.isFinite(nextVal) && nextVal > 0) {
+              onChange(nextVal);
+            }
+          }}
           className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 disabled:opacity-70"
         >
-          {cropsLoading && crops.length === 0 ? (
-            <option value={effectiveValue}>{loadingText}</option>
+          {cropsLoading && options.length === 0 ? (
+            <option value="">{loadingText}</option>
+          ) : options.length === 0 ? (
+            <option value="">No crops loaded</option>
           ) : (
             options.map((crop) => (
               <option key={crop.id} value={crop.id}>
@@ -354,7 +368,7 @@ const PrimaryCropSelect = memo<PrimaryCropSelectProps>(
         </select>
         {cropsError && crops.length === 0 && (
           <div className="mt-1 flex items-center justify-between text-[11px] text-amber-800">
-            <span>Showing default crops</span>
+            <span>Unable to load crops</span>
             <button
               type="button"
               onClick={() => dispatch(fetchCropList({ force: true }))}
@@ -408,15 +422,21 @@ const RegisterStepForm = memo<RegisterStepProps>(
       extractNationalDigits(initialRegisterData?.mobile || initialPhone, resolvedInitIso)
     );
     const [fullName, setFullName] = useState(initialRegisterData?.full_name || '');
-    const [cropId, setCropId] = useState<number>(initialRegisterData?.crop_id || 1);
-    const [stateName, setStateName] = useState(() => {
-      if (initialRegisterData?.state) return initialRegisterData.state;
-      const initName = initialRegisterData?.country || findCountryByIso(resolvedInitIso).name;
-      return initName === 'India' ? 'Telangana' : '';
-    });
+    const [cropId, setCropId] = useState<number>(initialRegisterData?.crop_id || 0);
+    const [farmHolding, setFarmHolding] = useState(initialRegisterData?.farm_holding || '');
+    const [stateName, setStateName] = useState(() => initialRegisterData?.state || '');
     const [district, setDistrict] = useState(initialRegisterData?.district || '');
     const [village, setVillage] = useState(initialRegisterData?.village || '');
     const [pincode, setPincode] = useState(initialRegisterData?.pincode || '');
+    const [statesList, setStatesList] = useState<LocationStateItem[]>([]);
+    const [statesLoading, setStatesLoading] = useState(false);
+    const [districtsList, setDistrictsList] = useState<LocationDistrictItem[]>([]);
+    const [districtsLoading, setDistrictsLoading] = useState(false);
+    const [villagesList, setVillagesList] = useState<LocationVillageItem[]>([]);
+    const [villagesLoading, setVillagesLoading] = useState(false);
+    const [selectedStateId, setSelectedStateId] = useState<number | undefined>(undefined);
+    const [selectedDistrictId, setSelectedDistrictId] = useState<number | undefined>(undefined);
+    const [customVillageMode, setCustomVillageMode] = useState(false);
     const [capturedCoords, setCapturedCoords] = useState<{
       latitude: number;
       longitude: number;
@@ -463,6 +483,98 @@ const RegisterStepForm = memo<RegisterStepProps>(
     const isIndiaSelected = selectedPhoneCountry.iso === 'IN';
 
     useEffect(() => {
+      if (!isIndiaSelected) {
+        setStatesList([]);
+        setSelectedStateId(undefined);
+        setSelectedDistrictId(undefined);
+        return;
+      }
+      const controller = new AbortController();
+      setStatesLoading(true);
+      fetchStateListApi(1, controller.signal)
+        .then((list) => {
+          if (!controller.signal.aborted) {
+            setStatesList(list);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setStatesList([]);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setStatesLoading(false);
+        });
+      return () => controller.abort();
+    }, [isIndiaSelected]);
+
+    useEffect(() => {
+      if (!isIndiaSelected || statesList.length === 0 || !stateName.trim()) return;
+      if (selectedStateId && statesList.some((s) => s.id === selectedStateId)) return;
+      const matched = matchLocationByName(statesList, stateName);
+      if (matched) {
+        setSelectedStateId(matched.id);
+      }
+    }, [isIndiaSelected, selectedStateId, stateName, statesList]);
+
+    useEffect(() => {
+      if (!isIndiaSelected || !selectedStateId) {
+        setDistrictsList([]);
+        return;
+      }
+      const controller = new AbortController();
+      setDistrictsLoading(true);
+      fetchDistrictListApi(selectedStateId, controller.signal)
+        .then((list) => {
+          if (!controller.signal.aborted) {
+            setDistrictsList(list);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setDistrictsList([]);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setDistrictsLoading(false);
+        });
+      return () => controller.abort();
+    }, [isIndiaSelected, selectedStateId]);
+
+    useEffect(() => {
+      if (!isIndiaSelected || districtsList.length === 0 || !district.trim()) return;
+      if (selectedDistrictId && districtsList.some((d) => d.id === selectedDistrictId)) return;
+      const matched = matchLocationByName(districtsList, district);
+      if (matched) {
+        setSelectedDistrictId(matched.id);
+      }
+    }, [district, districtsList, isIndiaSelected, selectedDistrictId]);
+
+    useEffect(() => {
+      if (!isIndiaSelected || !selectedDistrictId) {
+        setVillagesList([]);
+        return;
+      }
+      const controller = new AbortController();
+      setVillagesLoading(true);
+      fetchVillageListApi(selectedDistrictId, controller.signal)
+        .then((list) => {
+          if (!controller.signal.aborted) {
+            setVillagesList(list);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setVillagesList([]);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setVillagesLoading(false);
+        });
+      return () => controller.abort();
+    }, [isIndiaSelected, selectedDistrictId]);
+
+    useEffect(() => {
       if (initialPhone) {
         const nextIso = initialPhone.trim().startsWith('+')
           ? findCountryByDialCode(initialPhone, initialCountryIso).iso
@@ -494,14 +606,16 @@ const RegisterStepForm = memo<RegisterStepProps>(
         const nextCountryObj = findCountryByIso(nextIso);
         setPhoneCountryIso(nextIso);
         setMobileDigits((prev) => prev.slice(0, nextCountryObj.maxDigits));
-        if (nextCountryObj.iso !== 'IN' && stateName === 'Telangana') {
-          setStateName('');
-        } else if (nextCountryObj.iso === 'IN' && !stateName) {
-          setStateName('Telangana');
-        }
+        setSelectedStateId(undefined);
+        setSelectedDistrictId(undefined);
+        setCustomVillageMode(false);
+        setStateName('');
+        setDistrict('');
+        setVillage('');
+        setCapturedCoords(null);
         clearErr();
       },
-      [clearErr, stateName]
+      [clearErr]
     );
 
     const handleRegMobileChange = useCallback(
@@ -555,9 +669,13 @@ const RegisterStepForm = memo<RegisterStepProps>(
         setLocalError('Please enter your full name.');
         return;
       }
+      if (!cropId || cropId <= 0) {
+        setLocalError('Please select your primary crop.');
+        return;
+      }
       clearErr();
       setSubStep(2);
-    }, [clearErr, fullName, mobileDigits, phoneCountryIso, selectedPhoneCountry]);
+    }, [clearErr, cropId, fullName, mobileDigits, phoneCountryIso, selectedPhoneCountry]);
 
     const handleUseCurrentAddress = useCallback(async () => {
       if (locatingAddress || registering) return;
@@ -567,7 +685,17 @@ const RegisterStepForm = memo<RegisterStepProps>(
 
       try {
         const detected = await detectCurrentAddress();
-        if (detected.state) setStateName(detected.state);
+        const matchedState = matchLocationByName(statesList, detected.state);
+        if (matchedState) {
+          setSelectedStateId(matchedState.id);
+          setStateName(matchedState.name);
+        } else {
+          setSelectedStateId(undefined);
+          if (detected.state) setStateName(detected.state);
+        }
+        setSelectedDistrictId(undefined);
+        setCustomVillageMode(false);
+
         if (detected.district) setDistrict(detected.district);
         if (detected.village) setVillage(detected.village);
         let normalizedPin = '';
@@ -583,7 +711,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
           formatLocationLabel({
             village: detected.village,
             district: detected.district,
-            state: detected.state,
+            state: matchedState?.name || detected.state,
             country: detected.country,
             latitude: detected.latitude,
             longitude: detected.longitude,
@@ -593,7 +721,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
           latitude: detected.latitude,
           longitude: detected.longitude,
           label: resolvedLabel,
-          state: detected.state || undefined,
+          state: (matchedState?.name || detected.state) || undefined,
           district: detected.district || undefined,
           village: detected.village || undefined,
           pincode: normalizedPin || undefined,
@@ -604,7 +732,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
             latitude: detected.latitude,
             longitude: detected.longitude,
             label: resolvedLabel,
-            state: detected.state || undefined,
+            state: (matchedState?.name || detected.state) || undefined,
             district: detected.district || undefined,
             village: detected.village || undefined,
             pincode: normalizedPin || undefined,
@@ -622,7 +750,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
       } finally {
         setLocatingAddress(false);
       }
-    }, [clearErr, dispatch, isIndiaSelected, locatingAddress, registering, t]);
+    }, [clearErr, dispatch, isIndiaSelected, locatingAddress, registering, statesList, t]);
 
     const handleSubmit = useCallback(
       (e: React.FormEvent) => {
@@ -642,52 +770,25 @@ const RegisterStepForm = memo<RegisterStepProps>(
           setLocalError('Please enter your full name.');
           return;
         }
+        if (!cropId || cropId <= 0) {
+          setSubStep(1);
+          setLocalError('Please select your primary crop.');
+          return;
+        }
 
         const hasGpsCoords = Boolean(capturedCoords);
-        let finalState = stateName.trim();
-        let finalDistrict = district.trim();
-        let finalVillage = village.trim();
+        const finalState = (stateName.trim() || capturedCoords?.state || '').trim();
+        const finalDistrict = (district.trim() || capturedCoords?.district || '').trim();
+        const finalVillage = (village.trim() || capturedCoords?.village || '').trim();
         const trimmedPin = pincode.trim();
         let finalPin = trimmedPin;
 
-        if (hasGpsCoords && capturedCoords) {
-          finalState =
-            finalState ||
-            capturedCoords.state ||
-            (isIndiaSelected ? 'Telangana' : 'Current Region');
-          finalDistrict =
-            finalDistrict ||
-            capturedCoords.district ||
-            finalVillage ||
-            'Current Location';
-          finalVillage =
-            finalVillage ||
-            capturedCoords.village ||
-            finalDistrict ||
-            capturedCoords.label;
+        if (!finalState || !finalDistrict || !finalVillage) {
+          setLocalError('Please select or enter your state, district, and village.');
+          return;
+        }
 
-          if (trimmedPin) {
-            if (isIndiaSelected) {
-              const cleanPin = trimmedPin.replace(/\D/g, '');
-              if (cleanPin.length !== 6) {
-                setLocalError('Please enter a valid 6-digit Indian pincode.');
-                return;
-              }
-              finalPin = cleanPin;
-            } else if (!/^[A-Za-z0-9\s-]{3,10}$/.test(trimmedPin)) {
-              setLocalError('Please enter a valid postal code (3-10 characters).');
-              return;
-            }
-          } else {
-            finalPin = capturedCoords.pincode || (isIndiaSelected ? '500001' : '00000');
-          }
-        } else {
-          if (!finalState || !finalDistrict || !finalVillage) {
-            setLocalError(
-              'Please enter your state, district, and village, or use your current location.'
-            );
-            return;
-          }
+        if (trimmedPin) {
           if (isIndiaSelected) {
             const cleanPin = trimmedPin.replace(/\D/g, '');
             if (cleanPin.length !== 6) {
@@ -699,15 +800,26 @@ const RegisterStepForm = memo<RegisterStepProps>(
             setLocalError('Please enter a valid postal code (3-10 characters).');
             return;
           }
+        } else if (hasGpsCoords && capturedCoords?.pincode) {
+          finalPin = capturedCoords.pincode;
+        } else {
+          setLocalError(
+            isIndiaSelected
+              ? 'Please enter a valid 6-digit Indian pincode.'
+              : 'Please enter a valid postal code.'
+          );
+          return;
         }
 
         setLocalError(null);
         const fullPhone = normalizeFullPhone(cleanDigits, phoneCountryIso);
+        const trimmedHolding = farmHolding.trim();
         dispatch(
           registerUser({
             mobile: fullPhone,
             full_name: fullName.trim(),
-            crop_id: Number(cropId) || 1,
+            crop_id: Number(cropId),
+            ...(trimmedHolding ? { farm_holding: trimmedHolding } : {}),
             country: selectedPhoneCountry.name || 'India',
             district: finalDistrict,
             state: finalState,
@@ -727,6 +839,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
         cropId,
         dispatch,
         district,
+        farmHolding,
         fullName,
         isIndiaSelected,
         mobileDigits,
@@ -818,13 +931,32 @@ const RegisterStepForm = memo<RegisterStepProps>(
               </div>
             </div>
 
-            <PrimaryCropSelect
-              value={cropId}
-              disabled={registering}
-              onChange={handleCropChange}
-              label={t('auth.cropLabel')}
-              loadingText={t('auth.loadingCrops')}
-            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <PrimaryCropSelect
+                value={cropId}
+                disabled={registering}
+                onChange={handleCropChange}
+                label={t('auth.cropLabel')}
+                loadingText={t('auth.loadingCrops')}
+              />
+
+              <div>
+                <label htmlFor="reg-farm-holding" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Farm Holding (Optional)
+                </label>
+                <input
+                  id="reg-farm-holding"
+                  type="text"
+                  value={farmHolding}
+                  onChange={(e) => {
+                    setFarmHolding(e.target.value);
+                    clearErr();
+                  }}
+                  placeholder="e.g. 2.5 Acres"
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
+                />
+              </div>
+            </div>
 
             {activeError && (
               <p
@@ -882,51 +1014,171 @@ const RegisterStepForm = memo<RegisterStepProps>(
                 <label htmlFor="reg-state" className="block text-xs font-semibold text-slate-700 mb-1">
                   {t('auth.stateLabel')}
                 </label>
-                <input
-                  id="reg-state"
-                  type="text"
-                  value={stateName}
-                  onChange={(e) => {
-                    setStateName(e.target.value);
-                    clearErr();
-                  }}
-                  placeholder={isIndiaSelected ? 'Telangana' : 'State / Province'}
-                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
-                />
+                {isIndiaSelected && statesList.length > 0 ? (
+                  <select
+                    id="reg-state"
+                    value={selectedStateId ?? ''}
+                    disabled={statesLoading || registering}
+                    onChange={(e) => {
+                      const nextId = e.target.value ? Number(e.target.value) : undefined;
+                      const found = statesList.find((s) => s.id === nextId);
+                      setSelectedStateId(nextId);
+                      setSelectedDistrictId(undefined);
+                      setCustomVillageMode(false);
+                      setStateName(found?.name || '');
+                      setDistrict('');
+                      setVillage('');
+                      setCapturedCoords(null);
+                      setLocationFeedback(null);
+                      clearErr();
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900 cursor-pointer"
+                  >
+                    <option value="">
+                      {statesLoading ? 'Loading states...' : 'Select state'}
+                    </option>
+                    {statesList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="reg-state"
+                    type="text"
+                    value={stateName}
+                    onChange={(e) => {
+                      setStateName(e.target.value);
+                      clearErr();
+                    }}
+                    placeholder={isIndiaSelected && statesLoading ? 'Loading states...' : 'Enter state / province'}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
+                  />
+                )}
               </div>
 
               <div>
                 <label htmlFor="reg-district" className="block text-xs font-semibold text-slate-700 mb-1">
                   {t('auth.districtLabel')}
                 </label>
-                <input
-                  id="reg-district"
-                  type="text"
-                  value={district}
-                  onChange={(e) => {
-                    setDistrict(e.target.value);
-                    clearErr();
-                  }}
-                  placeholder={isIndiaSelected ? 'Hyderabad' : 'District / County'}
-                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
-                />
+                {isIndiaSelected && (districtsList.length > 0 || Boolean(selectedStateId)) ? (
+                  <select
+                    id="reg-district"
+                    value={selectedDistrictId ?? ''}
+                    disabled={!selectedStateId || districtsLoading || registering}
+                    onChange={(e) => {
+                      const nextId = e.target.value ? Number(e.target.value) : undefined;
+                      const found = districtsList.find((d) => d.id === nextId);
+                      setSelectedDistrictId(nextId);
+                      setCustomVillageMode(false);
+                      setDistrict(found?.name || '');
+                      setVillage('');
+                      setCapturedCoords(null);
+                      setLocationFeedback(null);
+                      clearErr();
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900 cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="">
+                      {districtsLoading
+                        ? 'Loading districts...'
+                        : !selectedStateId
+                          ? 'Select state first'
+                          : 'Select district'}
+                    </option>
+                    {districtsList.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="reg-district"
+                    type="text"
+                    value={district}
+                    onChange={(e) => {
+                      setDistrict(e.target.value);
+                      clearErr();
+                    }}
+                    placeholder="Enter district / county"
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
+                  />
+                )}
               </div>
 
               <div>
-                <label htmlFor="reg-village" className="block text-xs font-semibold text-slate-700 mb-1">
-                  {t('auth.villageLabel')}
-                </label>
-                <input
-                  id="reg-village"
-                  type="text"
-                  value={village}
-                  onChange={(e) => {
-                    setVillage(e.target.value);
-                    clearErr();
-                  }}
-                  placeholder={isIndiaSelected ? 'Madhapur' : 'City / Village'}
-                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="reg-village" className="block text-xs font-semibold text-slate-700">
+                    {t('auth.villageLabel')}
+                  </label>
+                  {isIndiaSelected && villagesList.length > 0 && customVillageMode && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomVillageMode(false)}
+                      className="text-[11px] font-semibold text-[#175638] hover:underline cursor-pointer"
+                    >
+                      Select from list
+                    </button>
+                  )}
+                </div>
+                {isIndiaSelected && !customVillageMode && villagesList.length > 0 ? (
+                  <select
+                    id="reg-village"
+                    value={
+                      villagesList.some(
+                        (v) => v.name.toLowerCase() === village.trim().toLowerCase()
+                      )
+                        ? villagesList.find(
+                            (v) => v.name.toLowerCase() === village.trim().toLowerCase()
+                          )!.name
+                        : village
+                          ? '__custom_saved__'
+                          : ''
+                    }
+                    disabled={!selectedDistrictId || villagesLoading || registering}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setCustomVillageMode(true);
+                        return;
+                      }
+                      if (val === '__custom_saved__') return;
+                      setVillage(val);
+                      setCapturedCoords(null);
+                      setLocationFeedback(null);
+                      clearErr();
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900 cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="">
+                      {villagesLoading ? 'Loading villages...' : 'Select village'}
+                    </option>
+                    {village &&
+                      !villagesList.some(
+                        (v) => v.name.toLowerCase() === village.trim().toLowerCase()
+                      ) && <option value="__custom_saved__">{village}</option>}
+                    {villagesList.map((v) => (
+                      <option key={v.id} value={v.name}>
+                        {v.name}
+                      </option>
+                    ))}
+                    <option value="__custom__">Other (Enter manually)</option>
+                  </select>
+                ) : (
+                  <input
+                    id="reg-village"
+                    type="text"
+                    value={village}
+                    onChange={(e) => {
+                      setVillage(e.target.value);
+                      clearErr();
+                    }}
+                    placeholder={villagesLoading ? 'Loading villages...' : 'Enter village / city'}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900"
+                  />
+                )}
               </div>
 
               <div>
@@ -946,7 +1198,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
                     setPincode(val);
                     clearErr();
                   }}
-                  placeholder={isIndiaSelected ? '500081' : 'Postal code'}
+                  placeholder={isIndiaSelected ? '6-digit pincode' : 'Postal code'}
                   className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm text-slate-900 tabular-nums"
                 />
               </div>
@@ -1376,7 +1628,6 @@ export const AuthModal: React.FC = memo(() => {
             <div className="w-9 h-9 rounded-xl bg-[#f0f7f2] border border-[#d5e7db] flex items-center justify-center shrink-0 overflow-hidden">
               {authStep === 'mobile' && (
                 <img src={LogoImage} alt="SiraHub" className="w-full h-full object-cover" />
-                // <img alt="SiraHub" className="w-full h-full object-cover" />
               )}
               {authStep === 'register' && <UserPlus className="w-4 h-4 text-[#113E2E]" />}
               {authStep === 'otp' && <ShieldCheck className="w-4 h-4 text-[#113E2E]" />}

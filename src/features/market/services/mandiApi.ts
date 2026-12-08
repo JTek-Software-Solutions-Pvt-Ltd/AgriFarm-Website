@@ -12,12 +12,10 @@ import {
 import { getAuthHeaders } from '../../auth';
 
 export interface FetchNearestMandisParams {
-  userId: number;
+  userId?: number;
   cropId: number;
   stateId?: number;
   districtId?: number;
-  state?: string;
-  district?: string;
 }
 
 function toFiniteNumber(val: unknown): number | null {
@@ -61,33 +59,30 @@ function normalizeMandiRecord(raw: any): NearestMandiRecord | null {
 }
 
 /**
- * Fetches nearest mandi prices for a crop & user via GET /api/cropPrice/nearest-mandis.
- * Required params: userId, cropId. Optional params: stateId, districtId, state, district.
+ * Fetches nearest mandi prices for a crop via GET /api/cropPrice/nearest-mandis.
+ * Required params: userId and cropId.
+ * Location filters use numeric stateId and districtId only.
  */
 export async function fetchNearestMandisApi(
   params: FetchNearestMandisParams,
   signal?: AbortSignal
 ): Promise<NearestMandisResponse> {
   const query = new URLSearchParams({
-    userId: String(params.userId),
     cropId: String(params.cropId),
   });
 
+  if (typeof params.userId === 'number' && Number.isFinite(params.userId) && params.userId > 0) {
+    query.set('userId', String(Math.trunc(params.userId)));
+  }
   if (typeof params.stateId === 'number' && Number.isFinite(params.stateId) && params.stateId > 0) {
-    query.set('stateId', String(params.stateId));
+    query.set('stateId', String(Math.trunc(params.stateId)));
   }
   if (
     typeof params.districtId === 'number' &&
     Number.isFinite(params.districtId) &&
     params.districtId > 0
   ) {
-    query.set('districtId', String(params.districtId));
-  }
-  if (typeof params.state === 'string' && params.state.trim()) {
-    query.set('state', params.state.trim());
-  }
-  if (typeof params.district === 'string' && params.district.trim()) {
-    query.set('district', params.district.trim());
+    query.set('districtId', String(Math.trunc(params.districtId)));
   }
 
   const response = await fetch(`${API_BASE_URL}${NEAREST_MANDIS_API_PATH}?${query.toString()}`, {
@@ -100,16 +95,20 @@ export async function fetchNearestMandisApi(
   });
 
   const json = await response.json().catch(() => null);
+  const serverMsg = typeof json?.message === 'string' ? json.message : '';
+  const isEmptyResult =
+    response.status === 404 ||
+    (json &&
+      json.success === false &&
+      (Number(json.statusCode) === 404 ||
+        (response.ok && /no mandi/i.test(serverMsg))));
 
-  if (response.status === 404 || (json && json.success === false && Number(json.statusCode) === 404)) {
+  if (isEmptyResult) {
     return {
       success: false,
       searchType: 'nearest',
-      statusCode: 404,
-      message:
-        typeof json?.message === 'string' && json.message
-          ? json.message
-          : 'No mandi prices found for this crop in the available location.',
+      statusCode: Number(json?.statusCode) || response.status,
+      message: serverMsg || 'No mandi prices found for this crop in the available location.',
       total: 0,
       data: [],
     };
@@ -117,9 +116,7 @@ export async function fetchNearestMandisApi(
 
   if (!response.ok || json?.success === false) {
     throw new Error(
-      typeof json?.message === 'string' && json.message
-        ? json.message
-        : `Failed to fetch nearest mandis (HTTP ${response.status}).`
+      serverMsg || `Failed to fetch nearest mandis (HTTP ${response.status}).`
     );
   }
 

@@ -322,7 +322,11 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
           </h2>
           {isAuthenticated && user ? (
             <span className="text-xs font-semibold text-slate-500">
-              3 of {user.registeredParcelsCount} Fields Active
+              {user.registeredParcelsCount > 0
+                ? `3 of ${user.registeredParcelsCount} Fields Active`
+                : user.primaryCrop
+                  ? `Primary Crop: ${user.primaryCrop}`
+                  : 'Crop Calendar Preview'}
             </span>
           ) : (
             <button

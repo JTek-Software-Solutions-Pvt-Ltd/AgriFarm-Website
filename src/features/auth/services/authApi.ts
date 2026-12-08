@@ -5,11 +5,10 @@
 
 import {
   CountryOption,
-  CropOptionItem,
   RegisterRequestPayload,
   UserProfile,
 } from '../../../shared/types';
-import { PUBLIC_PLATFORM_ASSETS, USER_PROFILE } from '../../../shared/data/mockData';
+import { PUBLIC_PLATFORM_ASSETS } from '../../../shared/data/mockData';
 import { API_BASE_URL, DEFAULT_API_HEADERS } from '../../../shared/config/api';
 import { JwtPayload } from '../utils/jwt';
 
@@ -72,15 +71,6 @@ export const COUNTRY_OPTIONS: CountryOption[] = [
   { iso: 'PK', name: 'Pakistan', dialCode: '+92', minDigits: 10, maxDigits: 10 },
   { iso: 'MM', name: 'Myanmar', dialCode: '+95', minDigits: 8, maxDigits: 10 },
   { iso: 'BT', name: 'Bhutan', dialCode: '+975', minDigits: 8, maxDigits: 8 },
-];
-
-export const REGISTRATION_CROP_OPTIONS: CropOptionItem[] = [
-  { id: 1, label: 'Rice / Basmati Paddy' },
-  { id: 2, label: 'Chilli (Sannam / Teja)' },
-  { id: 3, label: 'Maize (Hybrid Corn)' },
-  { id: 4, label: 'Groundnut' },
-  { id: 5, label: 'Cotton' },
-  { id: 6, label: 'Wheat / Pulses' },
 ];
 
 export function findCountryByIso(iso?: string | null): CountryOption {
@@ -319,6 +309,19 @@ export function mapApiUserToProfile(
     parseOptionalCropId(apiObj.crop_id) ?? parseOptionalCropId(registerFallback?.crop_id);
   const stateId = parseOptionalCropId(apiObj.state_id ?? apiObj.stateId);
   const districtId = parseOptionalCropId(apiObj.district_id ?? apiObj.districtId);
+  const villageId = parseOptionalCropId(apiObj.village_id ?? apiObj.villageId);
+  const rawStateCode = apiObj.state_code ?? apiObj.stateCode;
+  const stateCode =
+    rawStateCode !== undefined && rawStateCode !== null && String(rawStateCode).trim() !== ''
+      ? String(rawStateCode).trim()
+      : undefined;
+  const rawDistrictCode = apiObj.district_code ?? apiObj.districtCode;
+  const districtCode =
+    rawDistrictCode !== undefined &&
+    rawDistrictCode !== null &&
+    String(rawDistrictCode).trim() !== ''
+      ? String(rawDistrictCode).trim()
+      : undefined;
   const primaryCrop =
     typeof apiObj.primary_crop === 'string' && apiObj.primary_crop.trim()
       ? apiObj.primary_crop.trim()
@@ -336,9 +339,7 @@ export function mapApiUserToProfile(
   const location =
     locationParts.length > 0
       ? locationParts.join(', ')
-      : country && country !== 'India'
-        ? country
-        : USER_PROFILE.location;
+      : country || 'India';
   const stationCity = village || district || state || country || 'India';
   const formattedPhone = formatPhoneForDisplay(rawMobile, detectedCountry.iso);
   const nationalDigits = extractNationalDigits(rawMobile, detectedCountry.iso);
@@ -386,6 +387,18 @@ export function mapApiUserToProfile(
       ? String(imdStationRaw).trim()
       : undefined;
 
+  const rawFarmHolding =
+    apiObj.farm_holding ??
+    apiObj.farmHolding ??
+    apiObj.holding ??
+    registerFallback?.farm_holding;
+  const farmHolding =
+    rawFarmHolding !== undefined &&
+    rawFarmHolding !== null &&
+    String(rawFarmHolding).trim() !== ''
+      ? String(rawFarmHolding).trim()
+      : '';
+
   return {
     id: `farmer-${rawIdStr}`,
     rawId: rawIdStr,
@@ -394,14 +407,17 @@ export function mapApiUserToProfile(
     email: email || undefined,
     role: apiObj.role || 'Farmer account',
     farmerPartner: apiObj.farmerPartner || 'Farmer Partner',
-    holding: apiObj.holding || USER_PROFILE.holding,
+    holding: farmHolding,
     location,
     country,
     state: state || undefined,
     ...(stateId ? { stateId } : {}),
+    ...(stateCode ? { stateCode } : {}),
     district: district || undefined,
     ...(districtId ? { districtId } : {}),
+    ...(districtCode ? { districtCode } : {}),
     village: village || undefined,
+    ...(villageId ? { villageId } : {}),
     pincode: pincode || undefined,
     cropId,
     ...(primaryCrop ? { primaryCrop } : {}),
@@ -414,14 +430,14 @@ export function mapApiUserToProfile(
       apiObj.kisanId ||
       (apiObj.user_id || apiObj.id
         ? `KD-${String(apiObj.user_id ?? apiObj.id).padStart(6, '0')}`
-        : USER_PROFILE.kisanId),
-    pmfbyPolicy: apiObj.pmfbyPolicy || USER_PROFILE.pmfbyPolicy,
-    insuredSum: apiObj.insuredSum || USER_PROFILE.insuredSum,
-    linkedBankMask: apiObj.linkedBankMask || USER_PROFILE.linkedBankMask,
+        : ''),
+    pmfbyPolicy: apiObj.pmfbyPolicy || '',
+    insuredSum: apiObj.insuredSum || '',
+    linkedBankMask: apiObj.linkedBankMask || '',
     registeredParcelsCount:
       typeof apiObj.registeredParcelsCount === 'number'
         ? apiObj.registeredParcelsCount
-        : USER_PROFILE.registeredParcelsCount,
+        : 0,
     avatar: avatarCandidate,
     landscape: apiObj.landscape || PUBLIC_PLATFORM_ASSETS.landscape,
   };

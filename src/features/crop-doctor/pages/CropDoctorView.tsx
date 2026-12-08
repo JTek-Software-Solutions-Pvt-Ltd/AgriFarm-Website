@@ -677,7 +677,9 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
                   <div>
                     <h2 className="font-bold text-base text-[#113E2E]">Recent Diagnostic History</h2>
                     <p className="text-xs text-slate-500">
-                      Tracking recovery rate across your {user.registeredParcelsCount} registered field parcels.
+                      {user.registeredParcelsCount > 0
+                        ? `Tracking recovery rate across your ${user.registeredParcelsCount} registered field parcels.`
+                        : `Tracking recovery rate for ${user.primaryCrop || 'your registered crop'}.`}
                     </p>
                   </div>
                   <button

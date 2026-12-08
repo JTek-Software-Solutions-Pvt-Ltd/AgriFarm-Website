@@ -160,9 +160,12 @@ export interface UserProfile {
   country?: string;
   state?: string;
   stateId?: number;
+  stateCode?: string;
   district?: string;
   districtId?: number;
+  districtCode?: string;
   village?: string;
+  villageId?: number;
   pincode?: string;
   cropId?: number;
   primaryCrop?: string;
@@ -186,6 +189,7 @@ export interface RegisterRequestPayload {
   email?: string;
   full_name: string;
   crop_id: number;
+  farm_holding?: string;
   country: string;
   district: string;
   state: string;
@@ -202,10 +206,16 @@ export interface UpdateProfileRequestPayload {
   email: string | null;
   mobile: string;
   crop_id: number;
+  farm_holding?: string | null;
   country: string;
   state: string;
+  state_id?: number;
+  state_code?: string;
   district: string;
+  district_id?: number;
+  district_code?: string;
   village?: string;
+  village_id?: number;
   pincode: string;
   latitude: number | null;
   longitude: number | null;
@@ -229,6 +239,27 @@ export interface CropOptionItem {
   category?: string | null;
   season?: string | null;
   sourceName?: string | null;
+}
+
+export interface LocationStateItem {
+  id: number;
+  country_id: number;
+  name: string;
+  code?: string | null;
+  lgd_code?: number | null;
+}
+
+export interface LocationDistrictItem {
+  id: number;
+  state_id: number;
+  name: string;
+  lgd_code?: number | null;
+}
+
+export interface LocationVillageItem {
+  id: number;
+  district_id: number;
+  name: string;
 }
 
 export interface WeatherLocation {
