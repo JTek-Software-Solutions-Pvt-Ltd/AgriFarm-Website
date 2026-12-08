@@ -25,7 +25,7 @@ import {
   UserProfile,
 } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
-import UserIcon from '../../../assets/account.png';
+import UserIcon from '../../../Assets/account.png';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import {
   fetchDistrictListApi,
