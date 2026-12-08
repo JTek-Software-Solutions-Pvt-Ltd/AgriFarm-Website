@@ -25,6 +25,7 @@ import {
   mapApiUserToProfile,
   normalizeFullPhone,
   releasePendingPhotoBlob,
+  resolveCountryId,
   resolveNumericUserId,
 } from '../services/authApi';
 import {
@@ -38,6 +39,7 @@ import {
 import {
   fetchDistrictListApi,
   fetchStateListApi,
+  fetchVillageListApi,
   matchLocationByName,
 } from '../../../shared/services/locationApi';
 
@@ -656,8 +658,10 @@ export const saveUserProfile = createAsyncThunk<
         formData.append('email', apiPayload.email.trim());
       }
       formData.append('mobile', apiPayload.mobile);
-      if (typeof apiPayload.crop_id === 'number' && Number.isFinite(apiPayload.crop_id)) {
+      if (typeof apiPayload.crop_id === 'number' && Number.isFinite(apiPayload.crop_id) && apiPayload.crop_id > 0) {
         formData.append('crop_id', String(apiPayload.crop_id));
+      } else if (apiPayload.crop_id === null) {
+        formData.append('crop_id', '');
       }
       if (apiPayload.farm_holding !== undefined) {
         formData.append(
@@ -667,6 +671,13 @@ export const saveUserProfile = createAsyncThunk<
       }
       if (apiPayload.country && apiPayload.country.trim()) {
         formData.append('country', apiPayload.country.trim());
+      }
+      const effectiveCountryId =
+        typeof apiPayload.country_id === 'number' && Number.isFinite(apiPayload.country_id) && apiPayload.country_id > 0
+          ? Math.trunc(apiPayload.country_id)
+          : resolveCountryId(apiPayload.country);
+      if (effectiveCountryId) {
+        formData.append('country_id', String(effectiveCountryId));
       }
       if (apiPayload.state && apiPayload.state.trim()) {
         formData.append('state', apiPayload.state.trim());
@@ -723,18 +734,36 @@ export const saveUserProfile = createAsyncThunk<
       if (typeof apiPayload.longitude === 'number' && Number.isFinite(apiPayload.longitude)) {
         formData.append('longitude', String(apiPayload.longitude));
       }
+
+      const farmingFieldMap: Array<[keyof UpdateProfileRequestPayload, string]> = [
+        ['crop_variety', 'crop_variety'],
+        ['cultivation_start_date', 'cultivation_start_date'],
+        ['expected_harvest_date', 'expected_harvest_date'],
+        ['farming_type', 'farming_type'],
+        ['irrigation_method', 'irrigation_method'],
+        ['soil_type', 'soil_type'],
+        ['sowing_method', 'sowing_method'],
+        ['water_source', 'water_source'],
+      ];
+      for (const [payloadKey, formKey] of farmingFieldMap) {
+        const val = apiPayload[payloadKey];
+        if (val !== undefined) {
+          formData.append(formKey, val !== null ? String(val).trim() : '');
+        }
+      }
+
       if (photoBlob) {
         if (photoBlob instanceof File) {
-          formData.append('photo_url', photoBlob);
+          formData.append('photo', photoBlob);
         } else {
           const extFromType =
             photoBlob.type && photoBlob.type.includes('/')
               ? photoBlob.type.split('/')[1].replace('jpeg', 'jpg')
               : 'jpg';
-          formData.append('photo_url', photoBlob, `profile.${extFromType}`);
+          formData.append('photo', photoBlob, `profile.${extFromType}`);
         }
       } else if (removePhoto) {
-        formData.append('photo_url', '');
+        formData.append('photo', '');
       }
 
       const response = await fetch(
@@ -897,8 +926,74 @@ export const saveUserProfile = createAsyncThunk<
                 : baseUser?.avatar && !baseUser.avatar.startsWith('blob:')
                   ? baseUser.avatar
                   : '') || ''),
-        cropId: serverProfile?.cropId ?? apiPayload.crop_id,
+        cropId:
+          serverProfile?.cropId ??
+          (typeof apiPayload.crop_id === 'number' && apiPayload.crop_id > 0
+            ? apiPayload.crop_id
+            : undefined),
+        cropVariety:
+          localOverrides && 'cropVariety' in localOverrides
+            ? localOverrides.cropVariety
+            : serverProfile?.cropVariety ??
+              (apiPayload.crop_variety !== undefined
+                ? apiPayload.crop_variety?.trim() || undefined
+                : baseUser?.cropVariety),
+        cultivationStartDate:
+          localOverrides && 'cultivationStartDate' in localOverrides
+            ? localOverrides.cultivationStartDate
+            : serverProfile?.cultivationStartDate ??
+              (apiPayload.cultivation_start_date !== undefined
+                ? apiPayload.cultivation_start_date?.trim() || undefined
+                : baseUser?.cultivationStartDate),
+        expectedHarvestDate:
+          localOverrides && 'expectedHarvestDate' in localOverrides
+            ? localOverrides.expectedHarvestDate
+            : serverProfile?.expectedHarvestDate ??
+              (apiPayload.expected_harvest_date !== undefined
+                ? apiPayload.expected_harvest_date?.trim() || undefined
+                : baseUser?.expectedHarvestDate),
+        farmingType:
+          localOverrides && 'farmingType' in localOverrides
+            ? localOverrides.farmingType
+            : serverProfile?.farmingType ??
+              (apiPayload.farming_type !== undefined
+                ? apiPayload.farming_type?.trim() || undefined
+                : baseUser?.farmingType),
+        irrigationMethod:
+          localOverrides && 'irrigationMethod' in localOverrides
+            ? localOverrides.irrigationMethod
+            : serverProfile?.irrigationMethod ??
+              (apiPayload.irrigation_method !== undefined
+                ? apiPayload.irrigation_method?.trim() || undefined
+                : baseUser?.irrigationMethod),
+        soilType:
+          localOverrides && 'soilType' in localOverrides
+            ? localOverrides.soilType
+            : serverProfile?.soilType ??
+              (apiPayload.soil_type !== undefined
+                ? apiPayload.soil_type?.trim() || undefined
+                : baseUser?.soilType),
+        sowingMethod:
+          localOverrides && 'sowingMethod' in localOverrides
+            ? localOverrides.sowingMethod
+            : serverProfile?.sowingMethod ??
+              (apiPayload.sowing_method !== undefined
+                ? apiPayload.sowing_method?.trim() || undefined
+                : baseUser?.sowingMethod),
+        waterSource:
+          localOverrides && 'waterSource' in localOverrides
+            ? localOverrides.waterSource
+            : serverProfile?.waterSource ??
+              (apiPayload.water_source !== undefined
+                ? apiPayload.water_source?.trim() || undefined
+                : baseUser?.waterSource),
         country: nextCountry,
+        countryId:
+          localOverrides?.countryId ??
+          serverProfile?.countryId ??
+          apiPayload.country_id ??
+          resolveCountryId(nextCountry) ??
+          baseUser?.countryId,
         state: nextState || undefined,
         stateId:
           localOverrides?.stateId ??
@@ -1006,15 +1101,19 @@ export const syncProfileWithLocation = createAsyncThunk<
   const normalizedMobile = normalizeFullPhone(user.phone, detectedCountry.iso);
   if (!isValidE164Mobile(normalizedMobile)) return false;
 
-  let resolvedStateId: number | undefined;
-  let resolvedStateCode: string | undefined;
-  let resolvedDistrictId: number | undefined;
-  let resolvedDistrictCode: string | undefined;
+  let resolvedCountryId: number | undefined = loc.countryId ?? resolveCountryId(nextCountry);
+  let resolvedStateId: number | undefined = loc.stateId;
+  let resolvedStateCode: string | undefined = loc.stateCode;
+  let resolvedDistrictId: number | undefined = loc.districtId;
+  let resolvedDistrictCode: string | undefined = loc.districtCode;
+  let resolvedVillageId: number | undefined = loc.villageId;
 
   if (nextCountry.toLowerCase() === 'india' && nextState) {
     try {
       const states = await fetchStateListApi(1);
-      const matchedState = matchLocationByName(states, nextState);
+      const matchedState =
+        (resolvedStateId ? states.find((s) => s.id === resolvedStateId) : undefined) ||
+        matchLocationByName(states, nextState);
       if (matchedState) {
         resolvedStateId = matchedState.id;
         resolvedStateCode =
@@ -1025,7 +1124,10 @@ export const syncProfileWithLocation = createAsyncThunk<
             : undefined;
         if (nextDistrict) {
           const districts = await fetchDistrictListApi(matchedState.id);
-          const matchedDistrict = matchLocationByName(districts, nextDistrict);
+          const matchedDistrict =
+            (resolvedDistrictId
+              ? districts.find((d) => d.id === resolvedDistrictId)
+              : undefined) || matchLocationByName(districts, nextDistrict);
           if (matchedDistrict) {
             resolvedDistrictId = matchedDistrict.id;
             resolvedDistrictCode =
@@ -1034,6 +1136,13 @@ export const syncProfileWithLocation = createAsyncThunk<
               matchedDistrict.lgd_code > 0
                 ? String(matchedDistrict.lgd_code)
                 : undefined;
+            if (nextVillage && !resolvedVillageId) {
+              const villages = await fetchVillageListApi(matchedDistrict.id);
+              const matchedVillage = matchLocationByName(villages, nextVillage);
+              if (matchedVillage) {
+                resolvedVillageId = matchedVillage.id;
+              }
+            }
           }
         }
       }
@@ -1041,6 +1150,26 @@ export const syncProfileWithLocation = createAsyncThunk<
       // Proceed with address names if location lookup is transiently unavailable
     }
   }
+
+  // Immediately keep auth.user synchronized in Redux + localStorage so Profile & all tabs show the updated location
+  dispatch(
+    updateUserProfile({
+      country: nextCountry,
+      ...(resolvedCountryId ? { countryId: resolvedCountryId } : {}),
+      state: nextState || undefined,
+      stateId: resolvedStateId,
+      stateCode: resolvedStateCode,
+      district: nextDistrict || undefined,
+      districtId: resolvedDistrictId,
+      districtCode: resolvedDistrictCode,
+      village: nextVillage || undefined,
+      villageId: resolvedVillageId,
+      pincode: nextPincode || undefined,
+      latitude: Number.isFinite(loc.latitude) ? loc.latitude : undefined,
+      longitude: Number.isFinite(loc.longitude) ? loc.longitude : undefined,
+      station: `Ag-Weather Station • ${nextVillage || nextDistrict || nextCountry}`,
+    })
+  );
 
   const apiPayload: UpdateProfileRequestPayload = {
     userId,
@@ -1052,6 +1181,7 @@ export const syncProfileWithLocation = createAsyncThunk<
     crop_id: typeof user.cropId === 'number' && user.cropId > 0 ? user.cropId : 1,
     ...(user.holding?.trim() ? { farm_holding: user.holding.trim() } : {}),
     country: nextCountry,
+    ...(resolvedCountryId ? { country_id: resolvedCountryId } : {}),
     state: nextState,
     ...(resolvedStateId ? { state_id: resolvedStateId } : {}),
     ...(resolvedStateCode ? { state_code: resolvedStateCode } : {}),
@@ -1059,9 +1189,18 @@ export const syncProfileWithLocation = createAsyncThunk<
     ...(resolvedDistrictId ? { district_id: resolvedDistrictId } : {}),
     ...(resolvedDistrictCode ? { district_code: resolvedDistrictCode } : {}),
     ...(nextVillage ? { village: nextVillage } : {}),
+    ...(resolvedVillageId ? { village_id: resolvedVillageId } : {}),
     pincode: nextPincode,
     latitude: Number.isFinite(loc.latitude) ? loc.latitude : null,
     longitude: Number.isFinite(loc.longitude) ? loc.longitude : null,
+    ...(user.cropVariety ? { crop_variety: user.cropVariety } : {}),
+    ...(user.cultivationStartDate ? { cultivation_start_date: user.cultivationStartDate } : {}),
+    ...(user.expectedHarvestDate ? { expected_harvest_date: user.expectedHarvestDate } : {}),
+    ...(user.farmingType ? { farming_type: user.farmingType } : {}),
+    ...(user.irrigationMethod ? { irrigation_method: user.irrigationMethod } : {}),
+    ...(user.soilType ? { soil_type: user.soilType } : {}),
+    ...(user.sowingMethod ? { sowing_method: user.sowingMethod } : {}),
+    ...(user.waterSource ? { water_source: user.waterSource } : {}),
   };
 
   try {
@@ -1072,6 +1211,7 @@ export const syncProfileWithLocation = createAsyncThunk<
         silent: true,
         localOverrides: {
           country: nextCountry,
+          ...(resolvedCountryId ? { countryId: resolvedCountryId } : {}),
           state: nextState || undefined,
           ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
           ...(resolvedStateCode ? { stateCode: resolvedStateCode } : {}),
@@ -1079,6 +1219,7 @@ export const syncProfileWithLocation = createAsyncThunk<
           ...(resolvedDistrictId ? { districtId: resolvedDistrictId } : {}),
           ...(resolvedDistrictCode ? { districtCode: resolvedDistrictCode } : {}),
           village: nextVillage || undefined,
+          ...(resolvedVillageId ? { villageId: resolvedVillageId } : {}),
           pincode: nextPincode || undefined,
           latitude: Number.isFinite(loc.latitude) ? loc.latitude : undefined,
           longitude: Number.isFinite(loc.longitude) ? loc.longitude : undefined,

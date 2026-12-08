@@ -20,6 +20,7 @@ import {
 import { CropCatalogSection } from '../../crops';
 import { fetchNearestMandisApi } from '../../market';
 import {
+  buildChronologicalSprayWindow,
   degreesToCompass,
   describeWmoCode,
   fetchImdDistrictBundle,
@@ -36,7 +37,10 @@ import {
   selectWeatherUi,
 } from '../../weather';
 import {
+  formatFarmHoldingAcres,
   formatFullDisplayDate,
+  formatMandiMarketDate,
+  formatMandiUpdatedRelative,
   getCurrentAgriSeason,
   getGreetingKey,
   useLiveNow,
@@ -165,13 +169,7 @@ const OverviewWeatherSection = memo<{ onOpenWeather: () => void }>(({ onOpenWeat
 
   const insights = useMemo(() => {
     const todayForecast = forecast[0];
-    const daylight = hourly.filter((slot) => {
-      const hour = Number(slot.time.split('T')[1]?.slice(0, 2) ?? -1);
-      return hour >= 5 && hour <= 18;
-    });
-    const optimalSlots = daylight.filter(
-      (s) => s.wind_speed_10m <= 14 && s.precipitation_probability <= 25 && s.precipitation <= 0.1
-    );
+    const { optimalSlots, daylightCount } = buildChronologicalSprayWindow(hourly);
 
     let sprayWindowLabel = 'Limited Today';
     let sprayStatus = 'Caution';
@@ -185,7 +183,7 @@ const OverviewWeatherSection = memo<{ onOpenWeather: () => void }>(({ onOpenWeat
       sprayNote = `Calm wind (${Math.min(...optimalSlots.map((s) => s.wind_speed_10m))}–${Math.max(
         ...optimalSlots.map((s) => s.wind_speed_10m)
       )} km/h) with minimal drift risk.`;
-    } else if (daylight.length > 0 && optimalSlots.length === 1) {
+    } else if (daylightCount > 0 && optimalSlots.length === 1) {
       sprayWindowLabel = `Around ${formatIsoTimeShort(optimalSlots[0].time)}`;
       sprayStatus = 'Narrow';
     }
@@ -582,23 +580,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
   }, [dispatch, imdDistrictId, isAuthenticated, location, user]);
 
-  // Fetch live nearest mandis for the active crop using farmer's default state & district
+  // Fetch live nearest mandis for the active crop using current active location's state & district
   const defaultState = useMemo(
-    () => (user?.state || location.state || '').trim() || undefined,
+    () => (location.state || user?.state || '').trim() || undefined,
     [location.state, user?.state]
   );
   const defaultDistrict = useMemo(
-    () => (user?.district || location.district || '').trim() || undefined,
+    () => (location.district || user?.district || '').trim() || undefined,
     [location.district, user?.district]
   );
 
-  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(() => user?.stateId);
+  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(
+    () => location.stateId ?? user?.stateId
+  );
   const [resolvedDistrictId, setResolvedDistrictId] = useState<number | undefined>(
-    () => user?.districtId
+    () => location.districtId ?? user?.districtId
   );
 
   useEffect(() => {
-    if (user?.stateId && user.stateId > 0) {
+    if (location.stateId && location.stateId > 0) {
+      setResolvedStateId(location.stateId);
+      return;
+    }
+    if (!location.state && user?.stateId && user.stateId > 0) {
       setResolvedStateId(user.stateId);
       return;
     }
@@ -616,10 +620,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         if (!controller.signal.aborted) setResolvedStateId(undefined);
       });
     return () => controller.abort();
-  }, [defaultState, user?.stateId]);
+  }, [defaultState, location.state, location.stateId, user?.stateId]);
 
   useEffect(() => {
-    if (user?.districtId && user.districtId > 0) {
+    if (location.districtId && location.districtId > 0) {
+      setResolvedDistrictId(location.districtId);
+      return;
+    }
+    if (!location.district && user?.districtId && user.districtId > 0) {
       setResolvedDistrictId(user.districtId);
       return;
     }
@@ -637,7 +645,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         if (!controller.signal.aborted) setResolvedDistrictId(undefined);
       });
     return () => controller.abort();
-  }, [defaultDistrict, resolvedStateId, user?.districtId]);
+  }, [defaultDistrict, location.district, location.districtId, resolvedStateId, user?.districtId]);
 
   const [nearestMandis, setNearestMandis] = useState<NearestMandiRecord[]>([]);
   const [mandisLoading, setMandisLoading] = useState(false);
@@ -716,6 +724,88 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     };
   }, [nearestMandis]);
 
+  const bestMandiMeta = useMemo(() => {
+    if (!bestMandi) return null;
+    const unitLabel = bestMandi.price_unit === 'Quintal' ? 'Qtl' : bestMandi.price_unit;
+    const formattedDate = formatMandiMarketDate(bestMandi.market_date);
+    const relativeUpdated = formatMandiUpdatedRelative(bestMandi.market_date, now);
+    const distanceLabel = bestMandi.hasDistance
+      ? `${bestMandi.distance_km!.toFixed(1)} km away`
+      : null;
+
+    let trendDirection: 'up' | 'down' | 'flat' | null = null;
+    let trendLabel: string | null = null;
+    if (
+      typeof bestMandi.previous_modal_price === 'number' &&
+      Number.isFinite(bestMandi.previous_modal_price) &&
+      bestMandi.previous_modal_price > 0
+    ) {
+      const diff = Math.round(bestMandi.modal_price - bestMandi.previous_modal_price);
+      trendDirection = diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat';
+      trendLabel =
+        diff > 0
+          ? `↑ ₹${diff.toLocaleString('en-IN')} vs yesterday`
+          : diff < 0
+            ? `↓ ₹${Math.abs(diff).toLocaleString('en-IN')} vs yesterday`
+            : '— No change vs yesterday';
+    } else if (nearestMandis.length > 1) {
+      const avgModal =
+        nearestMandis.reduce((sum, m) => sum + m.modal_price, 0) / nearestMandis.length;
+      const diff = Math.round(bestMandi.modal_price - avgModal);
+      trendDirection = diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat';
+      trendLabel =
+        diff > 0
+          ? `↑ ₹${diff.toLocaleString('en-IN')} vs area avg`
+          : diff < 0
+            ? `↓ ₹${Math.abs(diff).toLocaleString('en-IN')} vs area avg`
+            : '— At area avg';
+    }
+
+    const mspLabel =
+      typeof bestMandi.msp === 'number' &&
+      Number.isFinite(bestMandi.msp) &&
+      bestMandi.msp > 0
+        ? `MSP ₹${bestMandi.msp.toLocaleString('en-IN')}`
+        : null;
+
+    const tradeOrRangeLabel =
+      typeof bestMandi.trade_count === 'number' && bestMandi.trade_count === 1
+        ? 'Single trade reported'
+        : typeof bestMandi.trade_count === 'number' && bestMandi.trade_count > 1
+          ? `${bestMandi.trade_count} trades reported`
+          : bestMandi.min_price === bestMandi.max_price
+            ? 'Single rate reported'
+            : `Range: ₹${bestMandi.min_price.toLocaleString('en-IN')} – ₹${bestMandi.max_price.toLocaleString('en-IN')}`;
+
+    const arrivalsLabel =
+      typeof bestMandi.arrivals === 'number' &&
+      Number.isFinite(bestMandi.arrivals) &&
+      bestMandi.arrivals > 0
+        ? `Arrivals: ${bestMandi.arrivals.toLocaleString('en-IN')} ${unitLabel}`
+        : null;
+
+    const spreadLine = [tradeOrRangeLabel, arrivalsLabel, mspLabel].filter(Boolean).join(' · ');
+    const footerMetaLine = [
+      distanceLabel,
+      formattedDate !== '—' ? formattedDate : null,
+      relativeUpdated,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return {
+      unitLabel,
+      formattedDate,
+      relativeUpdated,
+      distanceLabel,
+      trendDirection,
+      trendLabel,
+      mspLabel,
+      spreadLine,
+      footerMetaLine,
+    };
+  }, [bestMandi, nearestMandis, now]);
+
   const activeDistrict = useMemo(
     () => location.district || user?.district || location.label.split(',')[0].trim() || 'Regional',
     [location.district, location.label, user?.district]
@@ -733,20 +823,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       (current && (current.wind_gusts_10m >= 40 || current.wind_speed_10m >= 30)) ||
       forecast.slice(0, 2).some((d) => d.precipitation_sum >= 35 || d.precipitation_probability_max >= 85);
 
-    const daylight = hourly.filter((slot) => {
-      const hour = Number(slot.time.split('T')[1]?.slice(0, 2) ?? -1);
-      return hour >= 5 && hour <= 18;
-    });
-    const calmSlots = daylight.filter(
-      (s) => s.wind_speed_10m <= 14 && s.precipitation_probability <= 25 && s.precipitation <= 0.1
-    );
+    const { optimalSlots: calmSlots, daylightCount } = buildChronologicalSprayWindow(hourly);
 
     const sprayStatusLabel =
       calmSlots.length >= 2
         ? 'Optimal'
         : calmSlots.length === 1
           ? 'Limited'
-          : daylight.length > 0
+          : daylightCount > 0
             ? 'Hold Spray'
             : loading
               ? 'Syncing'
@@ -757,9 +841,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         ? `${formatIsoTimeShort(calmSlots[0].time)} – ${formatIsoTimeShort(
             calmSlots[calmSlots.length - 1].time
           )}`
-        : current
-          ? `Wind ${Math.round(current.wind_speed_10m)} km/h`
-          : location.label;
+        : calmSlots.length === 1
+          ? `Around ${formatIsoTimeShort(calmSlots[0].time)}`
+          : current
+            ? `Wind ${Math.round(current.wind_speed_10m)} km/h`
+            : location.label;
 
     const wmo = current ? describeWmoCode(current.weather_code, current.is_day) : null;
 
@@ -1073,29 +1159,59 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <span className="text-[11px] font-semibold text-[#175638] truncate">
               {mandisLoading
                 ? 'Syncing...'
-                : bestMandi?.hasDistance
-                  ? `${bestMandi.distance_km!.toFixed(0)} km away`
-                  : 'Live Mandi'}
+                : [
+                    bestMandiMeta?.distanceLabel,
+                    bestMandiMeta && bestMandiMeta.formattedDate !== '—'
+                      ? bestMandiMeta.formattedDate
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Live Mandi'}
             </span>
           </div>
           <div className="mt-3 w-full">
             <span className="text-xs text-slate-500 truncate block">
               {activeCropDisplayName ? `${activeCropDisplayName} rate` : 'Nearest mandi rate'}
             </span>
-            <div className="text-2xl font-bold text-[#14382d] mt-0.5 tabular-nums notranslate">
-              {bestMandi
-                ? `₹${bestMandi.modal_price.toLocaleString('en-IN')}`
-                : mandisLoading
-                  ? '₹...'
-                  : '—'}
-              {bestMandi && (
-                <span className="text-xs font-medium text-slate-500">
-                  /{bestMandi.price_unit === 'Quintal' ? 'Qtl' : bestMandi.price_unit}
+            <div className="flex flex-wrap items-baseline gap-2 mt-0.5">
+              <div className="text-2xl font-bold text-[#14382d] tabular-nums notranslate">
+                {bestMandi
+                  ? `₹${bestMandi.modal_price.toLocaleString('en-IN')}`
+                  : mandisLoading
+                    ? '₹...'
+                    : '—'}
+                {bestMandi && (
+                  <span className="text-xs font-medium text-slate-500">
+                    /{bestMandiMeta?.unitLabel || 'Qtl'}
+                  </span>
+                )}
+              </div>
+              {bestMandiMeta?.trendLabel && (
+                <span
+                  className={`text-[11px] font-semibold tabular-nums ${
+                    bestMandiMeta.trendDirection === 'up'
+                      ? 'text-[#175638]'
+                      : bestMandiMeta.trendDirection === 'down'
+                        ? 'text-red-700'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {bestMandiMeta.trendLabel}
                 </span>
               )}
             </div>
             <span className="text-[11px] text-slate-500 mt-0.5 block truncate">
-              {bestMandi ? bestMandi.mandi_name : 'Open Market Prices'}
+              {bestMandi
+                ? [
+                    bestMandi.mandi_name,
+                    bestMandiMeta?.mspLabel ||
+                      (bestMandi.min_price !== bestMandi.max_price
+                        ? `₹${bestMandi.min_price.toLocaleString('en-IN')}–₹${bestMandi.max_price.toLocaleString('en-IN')}`
+                        : bestMandiMeta?.relativeUpdated),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'Open Market Prices'}
             </span>
           </div>
         </button>
@@ -1175,7 +1291,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   overviewCropOptions.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.label}
-                      {isAuthenticated && user?.cropId === c.id ? ' (My Crop)' : ''}
                     </option>
                   ))
                 )}
@@ -1231,10 +1346,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   )}
                 </div>
                 <div className="text-xs text-slate-600 space-y-1">
-                  {isAuthenticated && user?.holding && (
+                  {isAuthenticated && formatFarmHoldingAcres(user?.holding) && (
                     <div>
                       <span className="text-slate-500">Farm Holding: </span>
-                      <span className="font-semibold text-slate-800">{user.holding}</span>
+                      <span className="font-semibold text-slate-800">
+                        {formatFarmHoldingAcres(user?.holding)}
+                      </span>
                     </div>
                   )}
                   <div>
@@ -1285,59 +1402,61 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
           {/* Column 2: Live Mandi Price for Active Crop */}
           <div className="pt-4 lg:pt-0 lg:pl-6 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500">
-                Nearest Mandi Rate
-              </span>
-              <button
-                type="button"
-                onClick={() => setMandiRefreshTick((n) => n + 1)}
-                disabled={mandisLoading}
-                className="text-[11px] font-semibold text-[#175638] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3 h-3 ${mandisLoading ? 'animate-spin' : ''}`} />
-                <span>Refresh</span>
-              </button>
-            </div>
-
             {mandisLoading && !bestMandi ? (
               <div className="space-y-2 animate-pulse">
                 <div className="h-6 w-32 bg-slate-200 rounded" />
                 <div className="h-3.5 w-48 bg-slate-100 rounded" />
               </div>
-            ) : bestMandi ? (
+            ) : bestMandi && bestMandiMeta ? (
               <>
-                <div>
-                  <div className="text-2xl font-bold text-[#14382d] tabular-nums">
-                    ₹{bestMandi.modal_price.toLocaleString('en-IN')}{' '}
-                    <span className="text-xs font-medium text-slate-500">
-                      / {bestMandi.price_unit === 'Quintal' ? 'Qtl' : bestMandi.price_unit}
-                    </span>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-2xl font-bold text-[#14382d] tabular-nums">
+                      ₹{bestMandi.modal_price.toLocaleString('en-IN')}{' '}
+                      <span className="text-xs font-medium text-slate-500">
+                        / {bestMandiMeta.unitLabel}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMandiRefreshTick((n) => n + 1)}
+                      disabled={mandisLoading}
+                      className="text-[11px] font-semibold text-[#175638] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 shrink-0"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${mandisLoading ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
                   </div>
-                  <div className="text-xs font-semibold text-slate-800 mt-1">
+                  <div className="text-xs font-semibold text-slate-800">
                     {bestMandi.mandi_name} ({bestMandi.district_name})
                   </div>
                 </div>
                 <div className="text-xs text-slate-600 space-y-1 tabular-nums">
-                  <div>
-                    Range: ₹{bestMandi.min_price.toLocaleString('en-IN')} – ₹
-                    {bestMandi.max_price.toLocaleString('en-IN')}
-                  </div>
-                  <div>
-                    {bestMandi.hasDistance
-                      ? `${bestMandi.distance_km!.toFixed(1)} km away · `
-                      : ''}
-                    Market date: {bestMandi.market_date || '—'}
-                  </div>
+                  {bestMandiMeta.spreadLine && <div>{bestMandiMeta.spreadLine}</div>}
+                  {bestMandiMeta.footerMetaLine && <div>{bestMandiMeta.footerMetaLine}</div>}
                 </div>
               </>
             ) : (
-              <p className="text-xs text-slate-500">
-                {mandisError ||
-                  (activeCropDisplayName
-                    ? `No nearby mandi quotes available for ${activeCropDisplayName}.`
-                    : 'No nearby mandi quotes available.')}
-              </p>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500">Nearest Mandi Rate</span>
+                  <button
+                    type="button"
+                    onClick={() => setMandiRefreshTick((n) => n + 1)}
+                    disabled={mandisLoading}
+                    className="text-[11px] font-semibold text-[#175638] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${mandisLoading ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {mandisError ||
+                    (activeCropDisplayName
+                      ? `No nearby mandi quotes available for ${activeCropDisplayName}.`
+                      : 'No nearby mandi quotes available.')}
+                </p>
+              </div>
             )}
 
             <div className="pt-1">

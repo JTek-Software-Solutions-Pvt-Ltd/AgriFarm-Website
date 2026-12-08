@@ -204,6 +204,83 @@ export function formatIsoTimeShort(isoStr?: string): string {
   return `${String(h12).padStart(2, '0')}:${mStr.slice(0, 2)} ${ampm}`;
 }
 
+/**
+ * Selects a chronological contiguous calm daylight spray window on a single calendar day
+ * so start time never wraps past end time across multi-day hourly arrays.
+ */
+export function buildChronologicalSprayWindow<
+  T extends {
+    time: string;
+    wind_speed_10m: number;
+    precipitation_probability: number;
+    precipitation: number;
+  },
+>(hourly: T[]): { optimalSlots: T[]; daylightCount: number } {
+  const daylight = hourly
+    .filter((slot) => {
+      const hour = Number(slot.time.split('T')[1]?.slice(0, 2) ?? -1);
+      return hour >= 5 && hour <= 18;
+    })
+    .slice()
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  if (daylight.length === 0) {
+    return { optimalSlots: [], daylightCount: 0 };
+  }
+
+  const dates = Array.from(
+    new Set(daylight.map((s) => s.time.split('T')[0]).filter(Boolean))
+  );
+
+  let fallbackSameDay: T[] = [];
+  let fallbackDaylightCount = 0;
+
+  for (const dateKey of dates) {
+    const daySlots = daylight.filter((s) => s.time.split('T')[0] === dateKey);
+    const calm = daySlots.filter(
+      (s) =>
+        s.wind_speed_10m <= 14 &&
+        s.precipitation_probability <= 25 &&
+        s.precipitation <= 0.1
+    );
+
+    if (calm.length === 0) {
+      if (fallbackDaylightCount === 0) fallbackDaylightCount = daySlots.length;
+      continue;
+    }
+
+    // Extract longest contiguous chronological run within this same calendar day
+    const runs: T[][] = [];
+    for (const slot of calm) {
+      const hr = Number(slot.time.split('T')[1]?.slice(0, 2) ?? -1);
+      const currentRun = runs[runs.length - 1];
+      if (!currentRun) {
+        runs.push([slot]);
+      } else {
+        const prevHr = Number(
+          currentRun[currentRun.length - 1].time.split('T')[1]?.slice(0, 2) ?? -1
+        );
+        if (hr - prevHr <= 2 && hr > prevHr) {
+          currentRun.push(slot);
+        } else {
+          runs.push([slot]);
+        }
+      }
+    }
+
+    const bestRun = runs.reduce((best, run) => (run.length > best.length ? run : best), runs[0]);
+    if (bestRun.length >= 2) {
+      return { optimalSlots: bestRun, daylightCount: daySlots.length };
+    }
+    if (fallbackSameDay.length === 0) {
+      fallbackSameDay = bestRun;
+      fallbackDaylightCount = daySlots.length;
+    }
+  }
+
+  return { optimalSlots: fallbackSameDay, daylightCount: fallbackDaylightCount };
+}
+
 export function formatForecastDate(isoDate: string, idx: number): { day: string; date: string } {
   const parsed = new Date(`${isoDate}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) {

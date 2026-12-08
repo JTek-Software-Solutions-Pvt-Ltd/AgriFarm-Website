@@ -50,6 +50,12 @@ function normalizeMandiRecord(raw: any): NearestMandiRecord | null {
     min_price: toFiniteNumber(raw.min_price) ?? 0,
     max_price: toFiniteNumber(raw.max_price) ?? 0,
     modal_price: toFiniteNumber(raw.modal_price) ?? 0,
+    previous_modal_price: toFiniteNumber(
+      raw.previous_modal_price ?? raw.prev_modal_price ?? raw.yesterday_price
+    ),
+    msp: toFiniteNumber(raw.msp ?? raw.msp_price),
+    arrivals: toFiniteNumber(raw.arrivals ?? raw.arrivals_qtl ?? raw.arrival_quantity),
+    trade_count: toFiniteNumber(raw.trade_count ?? raw.trades_count),
     market_date: typeof raw.market_date === 'string' ? raw.market_date.trim() : '',
     price_unit: typeof raw.price_unit === 'string' && raw.price_unit.trim() ? raw.price_unit.trim() : 'Quintal',
     latitude: toFiniteNumber(raw.latitude),

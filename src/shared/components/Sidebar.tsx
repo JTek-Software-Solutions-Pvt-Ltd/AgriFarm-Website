@@ -238,10 +238,10 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent flex items-end p-2">
                 <span
-                  key={isAuthenticated ? 'auth-loc' : 'guest-loc'}
+                  key={location.label || (isAuthenticated ? 'auth-loc' : 'guest-loc')}
                   className="text-[9px] font-bold text-white tracking-wide"
                 >
-                  {isAuthenticated && user ? user.location : location.label}
+                  {location.label || user?.location}
                 </span>
               </div>
             </div>

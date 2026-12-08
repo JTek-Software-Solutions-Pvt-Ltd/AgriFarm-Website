@@ -68,6 +68,9 @@ export const LocationModal: React.FC = memo(() => {
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
+    setSelectedStateId(currentLocation.stateId);
+    setSelectedDistrictId(currentLocation.districtId);
+    setSelectedVillageName(currentLocation.village || '');
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         dispatch(closeLocationModal());
@@ -75,7 +78,7 @@ export const LocationModal: React.FC = memo(() => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, dispatch]);
+  }, [currentLocation.districtId, currentLocation.stateId, currentLocation.village, isOpen, dispatch]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -85,7 +88,7 @@ export const LocationModal: React.FC = memo(() => {
       .then((list) => {
         if (!controller.signal.aborted) {
           setStatesList(list);
-          if (currentLocation.state) {
+          if (!currentLocation.stateId && currentLocation.state) {
             const matched = matchLocationByName(list, currentLocation.state);
             if (matched) setSelectedStateId((prev) => prev ?? matched.id);
           }
@@ -98,7 +101,7 @@ export const LocationModal: React.FC = memo(() => {
         if (!controller.signal.aborted) setStatesLoading(false);
       });
     return () => controller.abort();
-  }, [currentLocation.state, isOpen]);
+  }, [currentLocation.state, currentLocation.stateId, isOpen]);
 
   useEffect(() => {
     if (!isOpen || !selectedStateId) {
@@ -271,12 +274,27 @@ export const LocationModal: React.FC = memo(() => {
         setErrorMsg(`Could not resolve map coordinates for ${village || dist.name}, ${st.name}.`);
         return;
       }
+      const selectedVillageObj = village
+        ? villagesList.find((v) => v.name.toLowerCase() === village.toLowerCase())
+        : undefined;
       handleSelectLocation({
         ...resolved,
         country: 'India',
+        countryId: 1,
         state: st.name,
+        stateId: st.id,
+        ...(typeof st.lgd_code === 'number' && Number.isInteger(st.lgd_code) && st.lgd_code > 0
+          ? { stateCode: String(st.lgd_code) }
+          : {}),
         district: dist.name,
+        districtId: dist.id,
+        ...(typeof dist.lgd_code === 'number' &&
+        Number.isInteger(dist.lgd_code) &&
+        dist.lgd_code > 0
+          ? { districtCode: String(dist.lgd_code) }
+          : {}),
         village: village || dist.name,
+        ...(selectedVillageObj?.id ? { villageId: selectedVillageObj.id } : {}),
         label: formatLocationLabel({
           village: village || dist.name,
           district: dist.name,
@@ -292,7 +310,7 @@ export const LocationModal: React.FC = memo(() => {
     } finally {
       setApplyingRegion(false);
     }
-  }, [districtsList, handleSelectLocation, selectedDistrictId, selectedStateId, selectedVillageName, statesList]);
+  }, [districtsList, handleSelectLocation, selectedDistrictId, selectedStateId, selectedVillageName, statesList, villagesList]);
 
   if (!isOpen) return null;
 

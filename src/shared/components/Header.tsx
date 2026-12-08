@@ -8,6 +8,7 @@ import { ActiveTab, Language } from '../types';
 import { useTranslation } from '../i18n';
 import UserIcon from '../../Assets/account.png';
 import LogoImage from '../../Assets/Sira_hub.png';
+import { formatFarmHoldingAcres } from '../utils/dateTime';
 import { useAppDispatch, useAppSelector } from '../../app/store/hooks';
 import {
   logout,
@@ -18,6 +19,7 @@ import {
 import {
   openLocationModal,
   selectWeatherLocationLabel,
+  selectWeatherUi,
 } from '../../features/weather';
 import {
   Globe,
@@ -55,6 +57,7 @@ export const Header: React.FC<HeaderProps> = memo(({
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
   const weatherLocationLabel = useAppSelector(selectWeatherLocationLabel);
+  const { location: weatherLocation } = useAppSelector(selectWeatherUi);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -253,7 +256,9 @@ export const Header: React.FC<HeaderProps> = memo(({
                     />
                     <div className="min-w-0">
                       <div className="text-sm font-bold text-[#113e2e] truncate">{user.name}</div>
-                      <div className="text-xs text-slate-500 truncate">{user.location}</div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {weatherLocationLabel || user.location}
+                      </div>
                       <div className="text-[11px] font-semibold text-emerald-700 tabular-nums mt-0.5">
                         {user.phone}
                       </div>
@@ -269,18 +274,25 @@ export const Header: React.FC<HeaderProps> = memo(({
                         </span>
                       </div>
                     )}
-                    {user.holding && (
+                    {formatFarmHoldingAcres(user.holding) && (
                       <div className="flex justify-between py-1 px-2 rounded-lg bg-[#f8faf8]">
                         <span className="text-slate-500">Farm Holding:</span>
                         <span className="font-bold text-[#113e2e] truncate max-w-[140px]">
-                          {user.holding}
+                          {formatFarmHoldingAcres(user.holding)}
                         </span>
                       </div>
                     )}
                     <div className="flex justify-between py-1 px-2 rounded-lg bg-[#f8faf8]">
                       <span className="text-slate-500">Location:</span>
                       <span className="font-bold text-emerald-700 truncate max-w-[140px]">
-                        {[user.district, user.state].filter(Boolean).join(', ') || user.location}
+                        {[
+                          weatherLocation.district || user.district,
+                          weatherLocation.state || user.state,
+                        ]
+                          .filter(Boolean)
+                          .join(', ') ||
+                          weatherLocationLabel ||
+                          user.location}
                       </span>
                     </div>
                     <div className="flex justify-between py-1 px-2 rounded-lg bg-[#f8faf8]">

@@ -30,6 +30,7 @@ import {
   setAdvisoryCropStage,
 } from '../../weather';
 import {
+  formatFarmHoldingAcres,
   formatWeekdayShortDateOffset,
   getCurrentAgriSeason,
   useLiveNow,
@@ -146,16 +147,22 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
     language,
   ]);
 
-  const defaultState = (user?.state || location.state || '').trim() || undefined;
-  const defaultDistrict = (user?.district || location.district || '').trim() || undefined;
+  const defaultState = (location.state || user?.state || '').trim() || undefined;
+  const defaultDistrict = (location.district || user?.district || '').trim() || undefined;
 
-  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(() => user?.stateId);
+  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(
+    () => location.stateId ?? user?.stateId
+  );
   const [resolvedDistrictId, setResolvedDistrictId] = useState<number | undefined>(
-    () => user?.districtId
+    () => location.districtId ?? user?.districtId
   );
 
   useEffect(() => {
-    if (user?.stateId && user.stateId > 0) {
+    if (location.stateId && location.stateId > 0) {
+      setResolvedStateId(location.stateId);
+      return;
+    }
+    if (!location.state && user?.stateId && user.stateId > 0) {
       setResolvedStateId(user.stateId);
       return;
     }
@@ -174,10 +181,14 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
         if (!controller.signal.aborted) setResolvedStateId(undefined);
       });
     return () => controller.abort();
-  }, [defaultState, user?.stateId]);
+  }, [defaultState, location.state, location.stateId, user?.stateId]);
 
   useEffect(() => {
-    if (user?.districtId && user.districtId > 0) {
+    if (location.districtId && location.districtId > 0) {
+      setResolvedDistrictId(location.districtId);
+      return;
+    }
+    if (!location.district && user?.districtId && user.districtId > 0) {
       setResolvedDistrictId(user.districtId);
       return;
     }
@@ -196,7 +207,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
         if (!controller.signal.aborted) setResolvedDistrictId(undefined);
       });
     return () => controller.abort();
-  }, [defaultDistrict, resolvedStateId, user?.districtId]);
+  }, [defaultDistrict, location.district, location.districtId, resolvedStateId, user?.districtId]);
 
   const [topMandi, setTopMandi] = useState<NearestMandiRecord | null>(null);
   const [mandiLoading, setMandiLoading] = useState(false);
@@ -497,7 +508,6 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                     selectableCrops.map((crop) => (
                       <option key={crop.id} value={crop.id}>
                         {crop.label}
-                        {isAuthenticated && user?.cropId === crop.id ? ' (My Crop)' : ''}
                       </option>
                     ))
                   )}
@@ -787,10 +797,13 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                 <div className="font-semibold text-slate-900">
                   {user.name}
                   {user.primaryCrop ? ` · ${user.primaryCrop}` : ''}
-                  {user.holding ? ` · ${user.holding}` : ''}
+                  {formatFarmHoldingAcres(user.holding)
+                    ? ` · ${formatFarmHoldingAcres(user.holding)}`
+                    : ''}
                 </div>
                 <div className="text-slate-600">
-                  {[user.village, user.district, user.state].filter(Boolean).join(', ') ||
+                  {location.label ||
+                    [user.village, user.district, user.state].filter(Boolean).join(', ') ||
                     user.location}
                 </div>
               </div>

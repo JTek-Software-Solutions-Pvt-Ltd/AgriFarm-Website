@@ -270,3 +270,71 @@ export function buildDynamicCalendarTasks(baseDate: Date = new Date()): Calendar
     },
   ];
 }
+
+/**
+ * Strips non-numeric text from farm holding input, keeping digits and at most one decimal dot.
+ */
+export function sanitizeFarmHoldingInput(raw: string): string {
+  const cleaned = raw.replace(/[^\d.]/g, '');
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx === -1) return cleaned;
+  return `${cleaned.slice(0, dotIdx + 1)}${cleaned.slice(dotIdx + 1).replace(/\./g, '')}`;
+}
+
+/**
+ * Normalizes a numeric farm holding string/number and displays it with "Acres".
+ */
+export function formatFarmHoldingAcres(raw?: string | number | null): string {
+  if (raw === null || raw === undefined) return '';
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+  const withoutUnit = trimmed.replace(/\s*(acres?|ac)\s*$/i, '').trim();
+  if (!withoutUnit) return '';
+  return `${withoutUnit} Acres`;
+}
+
+function parseMandiDateValue(raw?: string | null): Date | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+
+  const dmy = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const dt = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const ymd = /^(\d{4})[-/](\d{2})[-/](\d{2})/.exec(trimmed);
+  if (ymd) {
+    const dt = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const fallback = new Date(trimmed);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+}
+
+export function formatMandiMarketDate(raw?: string | null): string {
+  const parsed = parseMandiDateValue(raw);
+  if (!parsed) return (raw || '').trim() || '—';
+  return parsed.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function formatMandiUpdatedRelative(
+  raw?: string | null,
+  baseDate: Date = new Date()
+): string | null {
+  const parsed = parseMandiDateValue(raw);
+  if (!parsed) return null;
+  const todayStart = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+  const marketStart = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  const diffDays = Math.round((todayStart.getTime() - marketStart.getTime()) / 86_400_000);
+  if (diffDays === 0) return 'Updated today';
+  if (diffDays === 1) return 'Updated yesterday';
+  if (diffDays > 1) return `Updated ${diffDays} days ago`;
+  return null;
+}
+

@@ -117,16 +117,22 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     }
   }, [dispatch, imdDistrictId, isAuthenticated, location, user]);
 
-  const defaultStateName = (user?.state || location.state || '').trim() || undefined;
-  const defaultDistrictName = (user?.district || location.district || '').trim() || undefined;
+  const defaultStateName = (location.state || user?.state || '').trim() || undefined;
+  const defaultDistrictName = (location.district || user?.district || '').trim() || undefined;
 
-  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(() => user?.stateId);
+  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(
+    () => location.stateId ?? user?.stateId
+  );
   const [resolvedDistrictId, setResolvedDistrictId] = useState<number | undefined>(
-    () => user?.districtId
+    () => location.districtId ?? user?.districtId
   );
 
   useEffect(() => {
-    if (user?.stateId && user.stateId > 0) {
+    if (location.stateId && location.stateId > 0) {
+      setResolvedStateId(location.stateId);
+      return;
+    }
+    if (!location.state && user?.stateId && user.stateId > 0) {
       setResolvedStateId(user.stateId);
       return;
     }
@@ -145,10 +151,14 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         if (!controller.signal.aborted) setResolvedStateId(undefined);
       });
     return () => controller.abort();
-  }, [defaultStateName, user?.stateId]);
+  }, [defaultStateName, location.state, location.stateId, user?.stateId]);
 
   useEffect(() => {
-    if (user?.districtId && user.districtId > 0) {
+    if (location.districtId && location.districtId > 0) {
+      setResolvedDistrictId(location.districtId);
+      return;
+    }
+    if (!location.district && user?.districtId && user.districtId > 0) {
       setResolvedDistrictId(user.districtId);
       return;
     }
@@ -167,7 +177,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         if (!controller.signal.aborted) setResolvedDistrictId(undefined);
       });
     return () => controller.abort();
-  }, [defaultDistrictName, resolvedStateId, user?.districtId]);
+  }, [defaultDistrictName, location.district, location.districtId, resolvedStateId, user?.districtId]);
 
   const [nearestMandis, setNearestMandis] = useState<NearestMandiRecord[]>([]);
 

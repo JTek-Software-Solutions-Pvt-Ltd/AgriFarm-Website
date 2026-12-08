@@ -85,6 +85,11 @@ export function findCountryByName(name?: string | null): CountryOption | undefin
   return COUNTRY_OPTIONS.find((c) => c.name.toLowerCase() === lower);
 }
 
+export function resolveCountryId(name?: string | null): number | undefined {
+  if (!name || name.trim().toLowerCase() === 'india') return 1;
+  return undefined;
+}
+
 /**
  * Finds the matching CountryOption from a full E.164 number using longest dial-code match.
  */
@@ -387,10 +392,51 @@ export function mapApiUserToProfile(
       ? String(imdStationRaw).trim()
       : undefined;
 
+  const parseIsoDateOnly = (val: unknown): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    if (!trimmed) return undefined;
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+    return m ? m[1] : trimmed;
+  };
+  const parseOptStr = (val: unknown): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    return trimmed || undefined;
+  };
+  const primaryFarming =
+    Array.isArray(apiObj.farming_details) && apiObj.farming_details.length > 0
+      ? apiObj.farming_details[0]
+      : null;
+
+  const countryId = parseOptionalCropId(apiObj.country_id ?? apiObj.countryId) ?? resolveCountryId(country);
+  const cropVariety = parseOptStr(apiObj.crop_variety ?? primaryFarming?.crop_variety);
+  const cultivationStartDate = parseIsoDateOnly(
+    apiObj.cultivation_start_date ?? primaryFarming?.cultivation_start_date
+  );
+  const expectedHarvestDate = parseIsoDateOnly(
+    apiObj.expected_harvest_date ?? primaryFarming?.expected_harvest_date
+  );
+  const farmingType = parseOptStr(apiObj.farming_type ?? primaryFarming?.farming_type);
+  const irrigationMethod = parseOptStr(
+    apiObj.irrigation_method ?? primaryFarming?.irrigation_method
+  );
+  const soilType = parseOptStr(apiObj.soil_type ?? primaryFarming?.soil_type);
+  const sowingMethod = parseOptStr(apiObj.sowing_method ?? primaryFarming?.sowing_method);
+  const waterSource = parseOptStr(apiObj.water_source ?? primaryFarming?.water_source);
+  const farmingDetailsId = parseOptionalCropId(
+    apiObj.farming_details_id ?? primaryFarming?.id
+  );
+  const farmingCropId = parseOptionalCropId(
+    apiObj.farming_crop_id ?? primaryFarming?.crop_id
+  );
+  const farmingCrop = parseOptStr(apiObj.farming_crop ?? primaryFarming?.crop_name);
+
   const rawFarmHolding =
     apiObj.farm_holding ??
     apiObj.farmHolding ??
     apiObj.holding ??
+    primaryFarming?.farm_holding ??
     registerFallback?.farm_holding;
   const farmHolding =
     rawFarmHolding !== undefined &&
@@ -410,6 +456,7 @@ export function mapApiUserToProfile(
     holding: farmHolding,
     location,
     country,
+    ...(countryId ? { countryId } : {}),
     state: state || undefined,
     ...(stateId ? { stateId } : {}),
     ...(stateCode ? { stateCode } : {}),
@@ -421,6 +468,17 @@ export function mapApiUserToProfile(
     pincode: pincode || undefined,
     cropId,
     ...(primaryCrop ? { primaryCrop } : {}),
+    ...(cropVariety ? { cropVariety } : {}),
+    ...(cultivationStartDate ? { cultivationStartDate } : {}),
+    ...(expectedHarvestDate ? { expectedHarvestDate } : {}),
+    ...(farmingType ? { farmingType } : {}),
+    ...(irrigationMethod ? { irrigationMethod } : {}),
+    ...(soilType ? { soilType } : {}),
+    ...(sowingMethod ? { sowingMethod } : {}),
+    ...(waterSource ? { waterSource } : {}),
+    ...(farmingDetailsId ? { farmingDetailsId } : {}),
+    ...(farmingCropId ? { farmingCropId } : {}),
+    ...(farmingCrop ? { farmingCrop } : {}),
     ...(hasCoords ? { latitude: latCandidate, longitude: lngCandidate } : {}),
     ...(imdDistrictId ? { imdDistrictId } : {}),
     ...(cityForecastStationCode ? { cityForecastStationCode } : {}),

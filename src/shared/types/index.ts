@@ -86,6 +86,10 @@ export interface NearestMandiRecord {
   min_price: number;
   max_price: number;
   modal_price: number;
+  previous_modal_price?: number | null;
+  msp?: number | null;
+  arrivals?: number | null;
+  trade_count?: number | null;
   market_date: string;
   price_unit: string;
   latitude: number | null;
@@ -158,6 +162,7 @@ export interface UserProfile {
   holding: string;
   location: string;
   country?: string;
+  countryId?: number;
   state?: string;
   stateId?: number;
   stateCode?: string;
@@ -169,6 +174,17 @@ export interface UserProfile {
   pincode?: string;
   cropId?: number;
   primaryCrop?: string;
+  cropVariety?: string;
+  cultivationStartDate?: string;
+  expectedHarvestDate?: string;
+  farmingType?: string;
+  irrigationMethod?: string;
+  soilType?: string;
+  sowingMethod?: string;
+  waterSource?: string;
+  farmingDetailsId?: number | null;
+  farmingCropId?: number | null;
+  farmingCrop?: string | null;
   latitude?: number;
   longitude?: number;
   imdDistrictId?: string;
@@ -205,9 +221,10 @@ export interface UpdateProfileRequestPayload {
   photo_url?: string | null;
   email: string | null;
   mobile: string;
-  crop_id: number;
+  crop_id?: number | null;
   farm_holding?: string | null;
   country: string;
+  country_id?: number;
   state: string;
   state_id?: number;
   state_code?: string;
@@ -219,6 +236,14 @@ export interface UpdateProfileRequestPayload {
   pincode: string;
   latitude: number | null;
   longitude: number | null;
+  crop_variety?: string | null;
+  cultivation_start_date?: string | null;
+  expected_harvest_date?: string | null;
+  farming_type?: string | null;
+  irrigation_method?: string | null;
+  soil_type?: string | null;
+  sowing_method?: string | null;
+  water_source?: string | null;
 }
 
 export interface DetectedAddress {
@@ -267,9 +292,15 @@ export interface WeatherLocation {
   longitude: number;
   label: string;
   country?: string;
+  countryId?: number;
   state?: string;
+  stateId?: number;
+  stateCode?: string;
   district?: string;
+  districtId?: number;
+  districtCode?: string;
   village?: string;
+  villageId?: number;
   pincode?: string;
   source: 'default' | 'gps' | 'manual' | 'profile';
 }

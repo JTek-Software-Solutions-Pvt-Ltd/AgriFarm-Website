@@ -423,7 +423,6 @@ const RegisterStepForm = memo<RegisterStepProps>(
     );
     const [fullName, setFullName] = useState(initialRegisterData?.full_name || '');
     const [cropId, setCropId] = useState<number>(initialRegisterData?.crop_id || 0);
-    const [farmHolding, setFarmHolding] = useState(initialRegisterData?.farm_holding || '');
     const [stateName, setStateName] = useState(() => initialRegisterData?.state || '');
     const [district, setDistrict] = useState(initialRegisterData?.district || '');
     const [village, setVillage] = useState(initialRegisterData?.village || '');
@@ -813,13 +812,11 @@ const RegisterStepForm = memo<RegisterStepProps>(
 
         setLocalError(null);
         const fullPhone = normalizeFullPhone(cleanDigits, phoneCountryIso);
-        const trimmedHolding = farmHolding.trim();
         dispatch(
           registerUser({
             mobile: fullPhone,
             full_name: fullName.trim(),
             crop_id: Number(cropId),
-            ...(trimmedHolding ? { farm_holding: trimmedHolding } : {}),
             country: selectedPhoneCountry.name || 'India',
             district: finalDistrict,
             state: finalState,
@@ -839,7 +836,6 @@ const RegisterStepForm = memo<RegisterStepProps>(
         cropId,
         dispatch,
         district,
-        farmHolding,
         fullName,
         isIndiaSelected,
         mobileDigits,
@@ -931,32 +927,13 @@ const RegisterStepForm = memo<RegisterStepProps>(
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <PrimaryCropSelect
-                value={cropId}
-                disabled={registering}
-                onChange={handleCropChange}
-                label={t('auth.cropLabel')}
-                loadingText={t('auth.loadingCrops')}
-              />
-
-              <div>
-                <label htmlFor="reg-farm-holding" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Farm Holding (Optional)
-                </label>
-                <input
-                  id="reg-farm-holding"
-                  type="text"
-                  value={farmHolding}
-                  onChange={(e) => {
-                    setFarmHolding(e.target.value);
-                    clearErr();
-                  }}
-                  placeholder="e.g. 2.5 Acres"
-                  className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#F8FAF7] focus:bg-white focus:border-[#113E2E] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
-                />
-              </div>
-            </div>
+            <PrimaryCropSelect
+              value={cropId}
+              disabled={registering}
+              onChange={handleCropChange}
+              label={t('auth.cropLabel')}
+              loadingText={t('auth.loadingCrops')}
+            />
 
             {activeError && (
               <p

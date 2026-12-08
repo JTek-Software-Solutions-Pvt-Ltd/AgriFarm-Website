@@ -26,6 +26,7 @@ import {
 } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import UserIcon from '../../../Assets/account.png';
+import { sanitizeFarmHoldingInput } from '../../../shared/utils/dateTime';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import {
   fetchDistrictListApi,
@@ -52,6 +53,7 @@ import {
   isValidE164Mobile,
   normalizeFullPhone,
   registerPendingPhotoBlob,
+  resolveCountryId,
 } from '../services/authApi';
 import {
   fetchWeatherBundle,
@@ -69,6 +71,14 @@ interface ProfileFormState {
   mobile: string;
   cropId: number;
   farmHolding: string;
+  cropVariety: string;
+  cultivationStartDate: string;
+  expectedHarvestDate: string;
+  farmingType: string;
+  irrigationMethod: string;
+  soilType: string;
+  sowingMethod: string;
+  waterSource: string;
   country: string;
   state: string;
   district: string;
@@ -79,12 +89,26 @@ interface ProfileFormState {
   longitude?: number;
 }
 
+const FARMING_TYPE_OPTIONS = ['Conventional', 'Organic', 'Natural Farming', 'Integrated'] as const;
+const IRRIGATION_METHOD_OPTIONS = ['Canal', 'Drip', 'Sprinkler', 'Flood / Furrow', 'Rainfed'] as const;
+const SOIL_TYPE_OPTIONS = ['Alluvial', 'Black Cotton', 'Red', 'Loamy', 'Sandy', 'Clay', 'Laterite'] as const;
+const SOWING_METHOD_OPTIONS = ['Direct seeding', 'Transplanting', 'Broadcasting', 'Line sowing', 'Dibbling'] as const;
+const WATER_SOURCE_OPTIONS = ['Borewell', 'Canal', 'Open Well', 'River / Lift', 'Rainfed', 'Tank / Pond'] as const;
+
 function buildInitialFormState(user: UserProfile): ProfileFormState {
   return {
     name: user.name || '',
     mobile: user.phone || '',
-    cropId: user.cropId || 1,
-    farmHolding: user.holding || '',
+    cropId: user.cropId && user.cropId > 0 ? user.cropId : 0,
+    farmHolding: sanitizeFarmHoldingInput(user.holding || ''),
+    cropVariety: user.cropVariety || '',
+    cultivationStartDate: user.cultivationStartDate || '',
+    expectedHarvestDate: user.expectedHarvestDate || '',
+    farmingType: user.farmingType || '',
+    irrigationMethod: user.irrigationMethod || '',
+    soilType: user.soilType || '',
+    sowingMethod: user.sowingMethod || '',
+    waterSource: user.waterSource || '',
     country: user.country || 'India',
     state: user.state || '',
     district: user.district || '',
@@ -300,6 +324,14 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       form.mobile !== base.mobile ||
       form.cropId !== base.cropId ||
       form.farmHolding !== base.farmHolding ||
+      form.cropVariety !== base.cropVariety ||
+      form.cultivationStartDate !== base.cultivationStartDate ||
+      form.expectedHarvestDate !== base.expectedHarvestDate ||
+      form.farmingType !== base.farmingType ||
+      form.irrigationMethod !== base.irrigationMethod ||
+      form.soilType !== base.soilType ||
+      form.sowingMethod !== base.sowingMethod ||
+      form.waterSource !== base.waterSource ||
       form.country !== base.country ||
       form.state !== base.state ||
       form.district !== base.district ||
@@ -458,6 +490,15 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         return;
       }
 
+      const cleanedHolding = sanitizeFarmHoldingInput(form.farmHolding).trim();
+      if (cleanedHolding) {
+        const parsedHolding = Number(cleanedHolding);
+        if (!Number.isFinite(parsedHolding) || parsedHolding <= 0) {
+          setErrorMsg('Please enter a valid positive number for Farm Holding (Acres).');
+          return;
+        }
+      }
+
       const isIndia = form.country.trim().toLowerCase() === 'india';
       const trimmedPin = form.pincode.trim();
       if (trimmedPin) {
@@ -542,15 +583,19 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
           ? user.villageId
           : undefined);
 
+      const resolvedCountryId = resolveCountryId(nextCountry);
+      const nextCropId = Number(form.cropId) > 0 ? Number(form.cropId) : null;
+
       const apiPayload: UpdateProfileRequestPayload = {
         ...(resolvedPayloadUserId ? { userId: resolvedPayloadUserId } : {}),
         full_name: trimmedName,
         photo_url: !avatarFile && !removePhoto && persistedAvatar ? persistedAvatar : null,
         email: null,
         mobile: normalizedMobile,
-        crop_id: Number(form.cropId) || 1,
-        farm_holding: form.farmHolding.trim(),
+        crop_id: nextCropId,
+        farm_holding: cleanedHolding,
         country: nextCountry,
+        ...(resolvedCountryId ? { country_id: resolvedCountryId } : {}),
         state: nextState,
         ...(resolvedStateId ? { state_id: resolvedStateId } : {}),
         ...(resolvedStateCode ? { state_code: resolvedStateCode } : {}),
@@ -562,10 +607,20 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         pincode: trimmedPin,
         latitude: hasExplicitCoords ? form.latitude! : null,
         longitude: hasExplicitCoords ? form.longitude! : null,
+        crop_variety: form.cropVariety.trim(),
+        cultivation_start_date: form.cultivationStartDate.trim(),
+        expected_harvest_date: form.expectedHarvestDate.trim(),
+        farming_type: form.farmingType.trim(),
+        irrigation_method: form.irrigationMethod.trim(),
+        soil_type: form.soilType.trim(),
+        sowing_method: form.sowingMethod.trim(),
+        water_source: form.waterSource.trim(),
       };
 
       const selectedCropName =
-        cropOptions.find((c) => c.id === apiPayload.crop_id)?.label || user.primaryCrop;
+        nextCropId !== null
+          ? cropOptions.find((c) => c.id === nextCropId)?.label || user.primaryCrop
+          : undefined;
 
       try {
         const result = await dispatch(
@@ -575,6 +630,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
             removePhoto,
             localOverrides: {
               primaryCrop: selectedCropName,
+              ...(resolvedCountryId ? { countryId: resolvedCountryId } : {}),
               ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
               ...(resolvedStateCode ? { stateCode: resolvedStateCode } : {}),
               ...(resolvedDistrictId ? { districtId: resolvedDistrictId } : {}),
@@ -608,9 +664,16 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 latitude: form.latitude,
                 longitude: form.longitude,
                 label,
+                country: nextCountry || undefined,
+                countryId: resolvedCountryId,
                 state: nextState || undefined,
+                stateId: resolvedStateId,
+                stateCode: resolvedStateCode,
                 district: nextDistrict || undefined,
+                districtId: resolvedDistrictId,
+                districtCode: resolvedDistrictCode,
                 village: nextVillage || undefined,
+                villageId: resolvedVillageId,
                 pincode: trimmedPin || undefined,
                 source: 'profile',
               })
@@ -647,7 +710,21 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 const nextStationId =
                   (result.user.imdStationId || result.user.cityForecastStationCode || '').trim() ||
                   undefined;
-                dispatch(setWeatherLocation(resolved));
+                dispatch(
+                  setWeatherLocation({
+                    ...resolved,
+                    country: nextCountry || resolved.country,
+                    countryId: resolvedCountryId,
+                    state: nextState || resolved.state,
+                    stateId: resolvedStateId,
+                    stateCode: resolvedStateCode,
+                    district: nextDistrict || resolved.district,
+                    districtId: resolvedDistrictId,
+                    districtCode: resolvedDistrictCode,
+                    village: nextVillage || resolved.village,
+                    villageId: resolvedVillageId,
+                  })
+                );
                 dispatch(
                   fetchWeatherBundle({
                     userId: rawUserId,
@@ -869,11 +946,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               </label>
               <select
                 id="profile-crop"
-                value={form.cropId}
-                onChange={(e) => updateField('cropId', Number(e.target.value))}
+                value={form.cropId || ''}
+                onChange={(e) => updateField('cropId', e.target.value ? Number(e.target.value) : 0)}
                 disabled={cropsLoading && cropOptions.length === 0}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
               >
+                <option value="">Select primary crop</option>
                 {cropOptions.map((crop) => (
                   <option key={crop.id} value={crop.id}>
                     {crop.label}
@@ -887,16 +965,210 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 htmlFor="profile-farm-holding"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                Farm Holding
+                Farm Holding (Acres)
+              </label>
+              <div className="flex items-center rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus-within:bg-white focus-within:border-[#113e2e] overflow-hidden">
+                <input
+                  id="profile-farm-holding"
+                  type="text"
+                  inputMode="decimal"
+                  value={form.farmHolding}
+                  onChange={(e) =>
+                    updateField('farmHolding', sanitizeFarmHoldingInput(e.target.value))
+                  }
+                  placeholder="e.g. 6.5"
+                  className="w-full px-3.5 py-2.5 bg-transparent focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
+                />
+                <span className="px-3 py-2.5 text-xs font-semibold text-[#175638] bg-[#f0f7f2] border-l border-[#d5e7db] shrink-0">
+                  Acres
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 1B: Crop & Cultivation Details */}
+        <section className="pt-5 border-t border-slate-100 space-y-4">
+          <h3 className="text-sm font-bold text-[#14382d]">Crop &amp; Cultivation Details</h3>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label
+                htmlFor="profile-crop-variety"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Crop Variety
               </label>
               <input
-                id="profile-farm-holding"
+                id="profile-crop-variety"
                 type="text"
-                value={form.farmHolding}
-                onChange={(e) => updateField('farmHolding', e.target.value)}
-                placeholder="e.g. 2.5 Acres"
+                value={form.cropVariety}
+                onChange={(e) => updateField('cropVariety', e.target.value)}
+                placeholder="e.g. BPT 5204 / MTU 1010"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-cultivation-start"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Cultivation Start Date
+              </label>
+              <input
+                id="profile-cultivation-start"
+                type="date"
+                value={form.cultivationStartDate}
+                onChange={(e) => updateField('cultivationStartDate', e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-expected-harvest"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Expected Harvest Date
+              </label>
+              <input
+                id="profile-expected-harvest"
+                type="date"
+                value={form.expectedHarvestDate}
+                onChange={(e) => updateField('expectedHarvestDate', e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-farming-type"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Farming Type
+              </label>
+              <select
+                id="profile-farming-type"
+                value={form.farmingType}
+                onChange={(e) => updateField('farmingType', e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
+              >
+                <option value="">Select farming type</option>
+                {form.farmingType &&
+                  !FARMING_TYPE_OPTIONS.some((opt) => opt === form.farmingType) && (
+                    <option value={form.farmingType}>{form.farmingType}</option>
+                  )}
+                {FARMING_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-irrigation-method"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Irrigation Method
+              </label>
+              <select
+                id="profile-irrigation-method"
+                value={form.irrigationMethod}
+                onChange={(e) => updateField('irrigationMethod', e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
+              >
+                <option value="">Select irrigation method</option>
+                {form.irrigationMethod &&
+                  !IRRIGATION_METHOD_OPTIONS.some((opt) => opt === form.irrigationMethod) && (
+                    <option value={form.irrigationMethod}>{form.irrigationMethod}</option>
+                  )}
+                {IRRIGATION_METHOD_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-soil-type"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Soil Type
+              </label>
+              <select
+                id="profile-soil-type"
+                value={form.soilType}
+                onChange={(e) => updateField('soilType', e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
+              >
+                <option value="">Select soil type</option>
+                {form.soilType &&
+                  !SOIL_TYPE_OPTIONS.some((opt) => opt === form.soilType) && (
+                    <option value={form.soilType}>{form.soilType}</option>
+                  )}
+                {SOIL_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-sowing-method"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Sowing Method
+              </label>
+              <select
+                id="profile-sowing-method"
+                value={form.sowingMethod}
+                onChange={(e) => updateField('sowingMethod', e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
+              >
+                <option value="">Select sowing method</option>
+                {form.sowingMethod &&
+                  !SOWING_METHOD_OPTIONS.some((opt) => opt === form.sowingMethod) && (
+                    <option value={form.sowingMethod}>{form.sowingMethod}</option>
+                  )}
+                {SOWING_METHOD_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-water-source"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Water Source
+              </label>
+              <select
+                id="profile-water-source"
+                value={form.waterSource}
+                onChange={(e) => updateField('waterSource', e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
+              >
+                <option value="">Select water source</option>
+                {form.waterSource &&
+                  !WATER_SOURCE_OPTIONS.some((opt) => opt === form.waterSource) && (
+                    <option value={form.waterSource}>{form.waterSource}</option>
+                  )}
+                {WATER_SOURCE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </section>

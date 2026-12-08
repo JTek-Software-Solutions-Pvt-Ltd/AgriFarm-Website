@@ -2,6 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveTab,
@@ -78,11 +79,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const isUsingAccountUserId = isAuthenticated && resolvedAuthUserId !== null;
 
   const userDefaultStateName = useMemo(
-    () => (user?.state || location.state || '').trim(),
+    () => (location.state || user?.state || '').trim(),
     [location.state, user?.state]
   );
   const userDefaultDistrictName = useMemo(
-    () => (user?.district || location.district || '').trim(),
+    () => (location.district || user?.district || '').trim(),
     [location.district, user?.district]
   );
 
@@ -118,10 +119,23 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [districtsLoading, setDistrictsLoading] = useState(false);
 
   const [hasManualLocation, setHasManualLocation] = useState(false);
-  const [selectedStateId, setSelectedStateId] = useState<number | undefined>(() => user?.stateId);
-  const [selectedDistrictId, setSelectedDistrictId] = useState<number | undefined>(
-    () => user?.districtId
+  const [selectedStateId, setSelectedStateId] = useState<number | undefined>(
+    () => location.stateId ?? user?.stateId
   );
+  const [selectedDistrictId, setSelectedDistrictId] = useState<number | undefined>(
+    () => location.districtId ?? user?.districtId
+  );
+
+  const prevGlobalLocKeyRef = useRef(
+    `${location.stateId ?? ''}|${location.districtId ?? ''}|${location.state ?? ''}|${location.district ?? ''}`
+  );
+  useEffect(() => {
+    const nextKey = `${location.stateId ?? ''}|${location.districtId ?? ''}|${location.state ?? ''}|${location.district ?? ''}`;
+    if (prevGlobalLocKeyRef.current !== nextKey) {
+      prevGlobalLocKeyRef.current = nextKey;
+      setHasManualLocation(false);
+    }
+  }, [location.district, location.districtId, location.state, location.stateId]);
 
   useEffect(() => {
     if (hasManualCropSelectionRef.current) return;
@@ -151,12 +165,13 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     return () => controller.abort();
   }, []);
 
-  // Resolve user/weather default stateId automatically when not manually overridden
+  // Resolve weather/user default stateId automatically when not manually overridden
   const resolvedDefaultStateId = useMemo(() => {
-    if (user?.stateId && user.stateId > 0) return user.stateId;
+    if (location.stateId && location.stateId > 0) return location.stateId;
+    if (!location.state && user?.stateId && user.stateId > 0) return user.stateId;
     if (!userDefaultStateName || statesList.length === 0) return undefined;
     return matchLocationByName(statesList, userDefaultStateName)?.id;
-  }, [statesList, user?.stateId, userDefaultStateName]);
+  }, [location.state, location.stateId, statesList, user?.stateId, userDefaultStateName]);
 
   const effectiveStateId = hasManualLocation ? selectedStateId : resolvedDefaultStateId;
 
@@ -184,10 +199,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   }, [effectiveStateId]);
 
   const resolvedDefaultDistrictId = useMemo(() => {
-    if (user?.districtId && user.districtId > 0) return user.districtId;
+    if (location.districtId && location.districtId > 0) return location.districtId;
+    if (!location.district && user?.districtId && user.districtId > 0) return user.districtId;
     if (!userDefaultDistrictName || districtsList.length === 0) return undefined;
     return matchLocationByName(districtsList, userDefaultDistrictName)?.id;
-  }, [districtsList, user?.districtId, userDefaultDistrictName]);
+  }, [districtsList, location.district, location.districtId, user?.districtId, userDefaultDistrictName]);
 
   const effectiveDistrictId = hasManualLocation ? selectedDistrictId : resolvedDefaultDistrictId;
 
@@ -428,7 +444,6 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 cropOptions.map((crop) => (
                   <option key={crop.id} value={crop.id}>
                     {crop.label}
-                    {isUsingAccountUserId && user?.cropId === crop.id ? ' (My Crop)' : ''}
                   </option>
                 ))
               )}
@@ -542,7 +557,6 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   }`}
                 >
                   {item.label}
-                  {isOwned ? ' (My Crop)' : ''}
                 </button>
               );
             })}
@@ -592,9 +606,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               {summaryStats.latestDate}
             </p>
             <span className="text-xs text-slate-600">
-              {isUsingAccountUserId && user?.location
-                ? user.location
-                : searchModeLabel}
+              {location.label || user?.location || searchModeLabel}
             </span>
           </div>
         </section>
