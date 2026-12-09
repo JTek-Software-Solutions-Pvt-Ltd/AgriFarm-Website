@@ -11,11 +11,13 @@ import { Sidebar } from '../../shared/components/Sidebar';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
   addCalendarTask,
+  normalizeActiveTab,
   openAiChatWithSession,
   setActiveTab,
   setAiChatOpen,
   setCustomTaskModalOpen,
   setMobileMenuOpen,
+  setPendingAuthRedirectTab,
   setReportModalOpen,
   setScanModalOpen,
 } from '../store/uiSlice';
@@ -23,6 +25,7 @@ import {
   AuthModal,
   fetchCropList,
   fetchUserProfile,
+  openAuthModal,
   selectCropOptionsUi,
   selectIsAuthenticated,
   selectProfileUi,
@@ -46,6 +49,7 @@ interface MainLayoutProps {
 const GlobalModals = memo(() => {
   const dispatch = useAppDispatch();
   const { language } = useTranslation();
+  const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const isAiChatOpen = useAppSelector((state) => state.ui.isAiChatOpen);
   const aiSessionId = useAppSelector((state) => state.ui.aiSessionId);
   const aiWelcomeMessage = useAppSelector((state) => state.ui.aiWelcomeMessage);
@@ -59,6 +63,20 @@ const GlobalModals = memo(() => {
     [dispatch]
   );
 
+  const handleModalNavigateTab = useCallback(
+    (tab: ActiveTab) => {
+      const normalized = normalizeActiveTab(tab) || 'landing';
+      if (normalized !== 'landing' && !isAuthenticated) {
+        dispatch(setAiChatOpen(false));
+        dispatch(setPendingAuthRedirectTab(normalized));
+        dispatch(openAuthModal());
+        return;
+      }
+      dispatch(setActiveTab(normalized));
+    },
+    [dispatch, isAuthenticated]
+  );
+
   return (
     <>
       <DostAiModal
@@ -66,7 +84,7 @@ const GlobalModals = memo(() => {
         initialSessionId={aiSessionId}
         welcomeMessage={aiWelcomeMessage}
         onClose={() => dispatch(setAiChatOpen(false))}
-        setActiveTab={(tab) => dispatch(setActiveTab(tab))}
+        setActiveTab={handleModalNavigateTab}
         language={language}
       />
 
@@ -77,7 +95,7 @@ const GlobalModals = memo(() => {
         onClose={() => dispatch(setScanModalOpen(false))}
         onDiagnosed={() => {
           dispatch(setScanModalOpen(false));
-          dispatch(setActiveTab('crop-doctor'));
+          handleModalNavigateTab('crop-doctor');
         }}
       />
 
@@ -125,8 +143,16 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
   }, [dispatch, isAuthenticated, profileLoaded, profileLoading, profileError]);
 
   const handleSetActiveTab = useCallback(
-    (tab: ActiveTab) => dispatch(setActiveTab(tab)),
-    [dispatch]
+    (tab: ActiveTab) => {
+      const normalized = normalizeActiveTab(tab) || 'landing';
+      if (normalized !== 'landing' && !isAuthenticated) {
+        dispatch(setPendingAuthRedirectTab(normalized));
+        dispatch(openAuthModal());
+        return;
+      }
+      dispatch(setActiveTab(normalized));
+    },
+    [dispatch, isAuthenticated]
   );
   const handleSetMobileMenuOpen = useCallback(
     (open: boolean) => dispatch(setMobileMenuOpen(open)),
@@ -155,7 +181,7 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
       />
 
       {/* Main Container */}
-      {activeTab === 'landing' ? (
+      {!isAuthenticated || activeTab === 'landing' ? (
         <main key={isAuthenticated ? 'auth' : 'guest'} className="flex-1 w-full">
           {children}
         </main>

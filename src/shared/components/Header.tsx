@@ -29,6 +29,7 @@ import {
   X,
   Sparkles,
   LayoutDashboard,
+  Lock,
   LogIn,
   LogOut,
   MapPin,
@@ -98,14 +99,16 @@ export const Header: React.FC<HeaderProps> = memo(({
       <div className="max-w-[1720px] mx-auto flex items-center justify-between gap-2 sm:gap-4 min-w-0">
         {/* Left: Mobile Toggle & Brand Logo + Active Location */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="p-1.5 sm:p-2 lg:hidden shrink-0 rounded-xl bg-white border border-[#d5e7db] text-[#113e2e] hover:bg-[#e7f2e8] transition cursor-pointer"
-            aria-label="Toggle Navigation Menu"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+          {isAuthenticated && activeTab !== 'landing' && (
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="p-1.5 sm:p-2 lg:hidden shrink-0 rounded-xl bg-white border border-[#d5e7db] text-[#113e2e] hover:bg-[#e7f2e8] transition cursor-pointer"
+              aria-label="Toggle Navigation Menu"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          )}
 
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
@@ -150,7 +153,7 @@ export const Header: React.FC<HeaderProps> = memo(({
           <button
             onClick={() => setActiveTab('landing')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'landing'
+              !isAuthenticated || activeTab === 'landing'
                 ? 'bg-[#113e2e] text-white shadow-xs'
                 : 'text-slate-600 hover:text-[#113e2e]'
             }`}
@@ -160,14 +163,16 @@ export const Header: React.FC<HeaderProps> = memo(({
           </button>
           <button
             onClick={() => setActiveTab('overview')}
+            title={!isAuthenticated ? t('profile.signInRequired') : undefined}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab !== 'landing'
+              isAuthenticated && activeTab !== 'landing'
                 ? 'bg-[#113e2e] text-white shadow-xs'
                 : 'text-slate-600 hover:text-[#113e2e]'
             }`}
           >
             <LayoutDashboard className="w-3.5 h-3.5" />
             <span>{t('header.farmWorkspace')}</span>
+            {!isAuthenticated && <Lock className="w-3 h-3 text-slate-400" />}
           </button>
         </div>
 

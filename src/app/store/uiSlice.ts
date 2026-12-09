@@ -81,6 +81,7 @@ function getInitialActiveTab(): ActiveTab {
 export interface UiState {
   activeTab: ActiveTab;
   previousTab: ActiveTab | null;
+  pendingAuthRedirectTab: ActiveTab | null;
   mobileMenuOpen: boolean;
   isAiChatOpen: boolean;
   aiSessionId: string | null;
@@ -94,6 +95,7 @@ export interface UiState {
 const initialState: UiState = {
   activeTab: getInitialActiveTab(),
   previousTab: null,
+  pendingAuthRedirectTab: null,
   mobileMenuOpen: false,
   isAiChatOpen: false,
   aiSessionId: null,
@@ -115,6 +117,11 @@ const uiSlice = createSlice({
       }
       state.activeTab = nextTab;
       persistActiveTab(nextTab);
+    },
+    setPendingAuthRedirectTab(state, action: PayloadAction<ActiveTab | null>) {
+      state.pendingAuthRedirectTab = action.payload
+        ? normalizeActiveTab(action.payload) || 'overview'
+        : null;
     },
     setMobileMenuOpen(state, action: PayloadAction<boolean>) {
       state.mobileMenuOpen = action.payload;
@@ -157,6 +164,7 @@ const uiSlice = createSlice({
 
 export const {
   setActiveTab,
+  setPendingAuthRedirectTab,
   setMobileMenuOpen,
   setAiChatOpen,
   openAiChatWithSession,
@@ -169,5 +177,7 @@ export const {
 
 export const selectCalendarTasks = (state: { ui: UiState }) => state.ui.calendarTasks;
 export const selectPreviousTab = (state: { ui: UiState }) => state.ui.previousTab;
+export const selectPendingAuthRedirectTab = (state: { ui: UiState }) =>
+  state.ui.pendingAuthRedirectTab;
 
 export default uiSlice.reducer;
