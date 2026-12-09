@@ -103,11 +103,11 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
     });
 
     items.unshift({
-      id: 'landing',
+      id: 'home',
       label: t('nav.platformOverview'),
       icon: <Sparkles className="w-[18px] h-[18px] text-[#e5b54f]" />,
       badge: undefined,
-      isActive: activeTab === 'landing',
+      isActive: activeTab === 'home',
     });
 
     return items;

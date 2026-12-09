@@ -65,8 +65,8 @@ const GlobalModals = memo(() => {
 
   const handleModalNavigateTab = useCallback(
     (tab: ActiveTab) => {
-      const normalized = normalizeActiveTab(tab) || 'landing';
-      if (normalized !== 'landing' && !isAuthenticated) {
+      const normalized = normalizeActiveTab(tab) || 'home';
+      if (normalized !== 'home' && !isAuthenticated) {
         dispatch(setAiChatOpen(false));
         dispatch(setPendingAuthRedirectTab(normalized));
         dispatch(openAuthModal());
@@ -144,8 +144,8 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
 
   const handleSetActiveTab = useCallback(
     (tab: ActiveTab) => {
-      const normalized = normalizeActiveTab(tab) || 'landing';
-      if (normalized !== 'landing' && !isAuthenticated) {
+      const normalized = normalizeActiveTab(tab) || 'home';
+      if (normalized !== 'home' && !isAuthenticated) {
         dispatch(setPendingAuthRedirectTab(normalized));
         dispatch(openAuthModal());
         return;
@@ -181,7 +181,7 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
       />
 
       {/* Main Container */}
-      {!isAuthenticated || activeTab === 'landing' ? (
+      {!isAuthenticated || activeTab === 'home' ? (
         <main key={isAuthenticated ? 'auth' : 'guest'} className="flex-1 w-full">
           {children}
         </main>

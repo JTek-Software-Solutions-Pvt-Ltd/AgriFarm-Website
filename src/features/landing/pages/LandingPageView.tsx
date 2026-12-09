@@ -31,8 +31,8 @@ import { useWeatherAdvisorySync } from '../../weather/hooks/useWeatherAdvisorySy
 import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import { useNearestMandis } from '../../market/hooks/useNearestMandis';
 import { formatFarmHoldingAcres } from '../../../shared/utils/dateTime';
-import heroFarmerImg from '../../../assets/images/hero_farmer_previous.jpg';
-import heroFarmlandFallbackImg from '../../../assets/images/hero_indian_farmland_1796817621328.jpg';
+import heroFarmerImg from '../../../Assets/images/hero_farmer_previous.jpg';
+import heroFarmlandFallbackImg from '../../../Assets/images/hero_indian_farmland_1796817621328.jpg';
 import {
   Activity,
   AlertTriangle,

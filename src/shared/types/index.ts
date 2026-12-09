@@ -13,7 +13,7 @@ export type ActiveTab =
   | 'weather'
   | 'notifications'
   | 'profile'
-  | 'landing';
+  | 'home';
 
 export type Language = string;
 

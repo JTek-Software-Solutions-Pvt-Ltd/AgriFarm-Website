@@ -99,7 +99,7 @@ export const Header: React.FC<HeaderProps> = memo(({
       <div className="max-w-[1720px] mx-auto flex items-center justify-between gap-2 sm:gap-4 min-w-0">
         {/* Left: Mobile Toggle & Brand Logo + Active Location */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          {isAuthenticated && activeTab !== 'landing' && (
+          {isAuthenticated && activeTab !== 'home' && (
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -113,7 +113,7 @@ export const Header: React.FC<HeaderProps> = memo(({
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
-              onClick={() => setActiveTab('landing')}
+              onClick={() => setActiveTab('home')}
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#16c216] flex items-center justify-center shadow-sm transition-transform hover:scale-105 cursor-pointer shrink-0 overflow-hidden border border-[#129b12]/25"
               aria-label={t('common.appName')}
             >
@@ -126,7 +126,7 @@ export const Header: React.FC<HeaderProps> = memo(({
             <div className="min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => setActiveTab('landing')}
+                onClick={() => setActiveTab('home')}
                 className="text-base sm:text-xl font-bold font-serif text-[#113e2e] tracking-tight block leading-tight text-left cursor-pointer hover:opacity-90 truncate max-w-full"
               >
                 {t('common.appName')}
@@ -151,9 +151,9 @@ export const Header: React.FC<HeaderProps> = memo(({
         {/* Center / Right Mode Switcher: Platform Overview (Home) vs Farm Workspace */}
         <div className="hidden md:flex items-center gap-1.5 p-1 bg-white/80 border border-[#d6e5d8] rounded-xl shadow-xs shrink-0">
           <button
-            onClick={() => setActiveTab('landing')}
+            onClick={() => setActiveTab('home')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              !isAuthenticated || activeTab === 'landing'
+              !isAuthenticated || activeTab === 'home'
                 ? 'bg-[#113e2e] text-white shadow-xs'
                 : 'text-slate-600 hover:text-[#113e2e]'
             }`}
@@ -165,7 +165,7 @@ export const Header: React.FC<HeaderProps> = memo(({
             onClick={() => setActiveTab('overview')}
             title={!isAuthenticated ? t('profile.signInRequired') : undefined}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              isAuthenticated && activeTab !== 'landing'
+              isAuthenticated && activeTab !== 'home'
                 ? 'bg-[#113e2e] text-white shadow-xs'
                 : 'text-slate-600 hover:text-[#113e2e]'
             }`}

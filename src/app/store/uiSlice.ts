@@ -24,8 +24,8 @@ const VALID_TABS = new Set<string>([
   'weather',
   'notifications',
   'profile',
-  'landing',
   'home',
+  'landing',
 ]);
 
 const TAB_ALIASES: Record<string, ActiveTab> = {
@@ -34,7 +34,7 @@ const TAB_ALIASES: Record<string, ActiveTab> = {
   diseases: 'diseases-library',
   market: 'market-prices',
   doctor: 'crop-doctor',
-  home: 'landing',
+  landing: 'home',
 };
 
 export function normalizeActiveTab(raw?: string | null): ActiveTab | null {
@@ -54,7 +54,7 @@ export function readTabFromUrl(): ActiveTab | null {
 }
 
 export function persistActiveTab(tab: ActiveTab): void {
-  const normalized = normalizeActiveTab(tab) || 'landing';
+  const normalized = normalizeActiveTab(tab) || 'home';
   if (typeof window === 'undefined') return;
   try {
     sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, normalized);
@@ -75,7 +75,7 @@ function getInitialActiveTab(): ActiveTab {
     return fromUrl;
   }
 
-  return 'landing';
+  return 'home';
 }
 
 export interface UiState {
@@ -111,7 +111,7 @@ const uiSlice = createSlice({
   initialState,
   reducers: {
     setActiveTab(state, action: PayloadAction<ActiveTab>) {
-      const nextTab = normalizeActiveTab(action.payload) || 'landing';
+      const nextTab = normalizeActiveTab(action.payload) || 'home';
       if (nextTab !== state.activeTab && state.activeTab !== 'profile') {
         state.previousTab = state.activeTab;
       }

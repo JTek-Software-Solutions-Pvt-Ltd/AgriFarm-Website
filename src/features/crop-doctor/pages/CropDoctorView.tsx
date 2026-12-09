@@ -22,7 +22,7 @@ import {
   sanitizeFarmHoldingInput,
   useLiveNow,
 } from '../../../shared/utils/dateTime';
-import kvkAgronomistPortrait from '../../../assets/images/kvk_agronomist_portrait_1796817621568.jpg';
+import kvkAgronomistPortrait from '../../../Assets/images/kvk_agronomist_portrait_1796817621568.jpg';
 
 interface CropDoctorViewProps {
   onOpenScanModal: () => void;

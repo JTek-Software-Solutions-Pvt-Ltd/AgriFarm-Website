@@ -46,10 +46,10 @@ export const AppRoutes: React.FC = memo(() => {
   const isAuthenticatedRef = useRef(isAuthenticated);
   isAuthenticatedRef.current = isAuthenticated;
 
-  // Enforce login gate: unauthenticated users stay on Platform Overview ('landing')
+  // Enforce login gate: unauthenticated users stay on Home ('home')
   useEffect(() => {
-    if (!isAuthenticated && activeTab !== 'landing') {
-      dispatch(setActiveTab('landing'));
+    if (!isAuthenticated && activeTab !== 'home') {
+      dispatch(setActiveTab('home'));
     }
   }, [activeTab, dispatch, isAuthenticated]);
 
@@ -72,8 +72,8 @@ export const AppRoutes: React.FC = memo(() => {
   // Sync URL hash and storage whenever activeTab updates
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const rawTarget = normalizeActiveTab(activeTab) || 'landing';
-    const targetTab = isAuthenticated ? rawTarget : 'landing';
+    const rawTarget = normalizeActiveTab(activeTab) || 'home';
+    const targetTab = isAuthenticated ? rawTarget : 'home';
     const expectedHash = `#/${targetTab}`;
     const currentHashTab = normalizeActiveTab(window.location.hash);
 
@@ -91,12 +91,12 @@ export const AppRoutes: React.FC = memo(() => {
     const syncFromUrl = () => {
       const nextTab = readTabFromUrl();
       if (!nextTab) return;
-      if (!isAuthenticatedRef.current && nextTab !== 'landing') {
+      if (!isAuthenticatedRef.current && nextTab !== 'home') {
         dispatch(setPendingAuthRedirectTab(nextTab));
         dispatch(openAuthModal());
-        window.history.replaceState(null, '', '#/landing');
-        if (activeTabRef.current !== 'landing') {
-          dispatch(setActiveTab('landing'));
+        window.history.replaceState(null, '', '#/home');
+        if (activeTabRef.current !== 'home') {
+          dispatch(setActiveTab('home'));
         }
         return;
       }
@@ -114,8 +114,8 @@ export const AppRoutes: React.FC = memo(() => {
 
   const navigateWithAuthGate = useCallback(
     (tab: ActiveTab) => {
-      const normalized = normalizeActiveTab(tab) || 'landing';
-      if (normalized !== 'landing' && !isAuthenticated) {
+      const normalized = normalizeActiveTab(tab) || 'home';
+      if (normalized !== 'home' && !isAuthenticated) {
         dispatch(setPendingAuthRedirectTab(normalized));
         dispatch(openAuthModal());
         return;
@@ -227,7 +227,7 @@ export const AppRoutes: React.FC = memo(() => {
     case 'profile':
       return <ProfileView onNavigateTab={handleNavigateTab} />;
 
-    case 'landing':
+    case 'home':
     default:
       return (
         <LandingPageView
