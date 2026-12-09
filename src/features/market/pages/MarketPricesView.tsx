@@ -4,16 +4,16 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActiveTab, NearestMandiRecord, NearestMandisSearchType } from '../../../shared/types';
+import {
+  ActiveTab,
+  LocationDistrictItem,
+} from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import { setActiveTab as setActiveTabAction } from '../../../app/store/uiSlice';
 import {
-  REGISTRATION_CROP_OPTIONS,
   decodeJwtPayload,
   fetchCropList,
-  maskPhoneNumber,
-  openAuthModal,
   resolveNumericUserId,
   selectAuthToken,
   selectAuthUser,
@@ -21,16 +21,17 @@ import {
   selectIsAuthenticated,
 } from '../../auth';
 import { selectWeatherUi } from '../../weather';
-import { fetchNearestMandisApi } from '../services/mandiApi';
+import { useNearestMandis } from '../hooks/useNearestMandis';
+import {
+  fetchDistrictListApi,
+  getCachedDistricts,
+} from '../../../shared/services/locationApi';
+import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import {
   AlertCircle,
-  BellRing,
-  CheckCircle2,
-  LogIn,
   RefreshCw,
   RotateCcw,
   Sparkles,
-  X,
 } from 'lucide-react';
 
 interface MarketPricesViewProps {
@@ -40,17 +41,7 @@ interface MarketPricesViewProps {
   onOpenDostAi?: () => void;
 }
 
-const DEFAULT_MANDI_CROP_ID = 165; // Paddy(Basmati)
 const FREIGHT_COST_PER_KM_QTL = 1.8;
-
-const QUICK_CROPS = [
-  { id: 165, label: 'Paddy (Basmati)' },
-  { id: 21, label: 'Brinjal' },
-  { id: 124, label: 'Rice' },
-  { id: 158, label: 'Maize' },
-  { id: 70, label: 'Groundnut' },
-  { id: 49, label: 'Dry Chillies' },
-];
 
 export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   setActiveTab,
@@ -82,169 +73,185 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const parsed = raw ? Number(raw) : NaN;
     return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
   }, [decodedJwt, user]);
-  const dynamicUserId = resolvedAuthUserId ?? 3;
   const isUsingAccountUserId = isAuthenticated && resolvedAuthUserId !== null;
 
   const userDefaultStateName = useMemo(
-    () => (user?.state || location.state || '').trim(),
+    () => (location.state || user?.state || '').trim(),
     [location.state, user?.state]
   );
   const userDefaultDistrictName = useMemo(
-    () => (user?.district || location.district || '').trim(),
+    () => (location.district || user?.district || '').trim(),
     [location.district, user?.district]
   );
 
   const cropOptions = useMemo(() => {
-    const base = crops.length > 0 ? crops : REGISTRATION_CROP_OPTIONS;
-    const extra: { id: number; label: string }[] = [];
+    const base = [...crops];
     if (user?.cropId && !base.some((c) => c.id === user.cropId)) {
-      extra.push({ id: user.cropId, label: user.primaryCrop || `Crop #${user.cropId}` });
+      base.unshift({ id: user.cropId, label: user.primaryCrop || `Crop #${user.cropId}` });
     }
-    if (!base.some((c) => c.id === DEFAULT_MANDI_CROP_ID)) {
-      extra.push({ id: DEFAULT_MANDI_CROP_ID, label: 'Paddy(Basmati)' });
-    }
-    return extra.length > 0 ? [...extra, ...base] : base;
+    return base;
   }, [crops, user?.cropId, user?.primaryCrop]);
 
+  const quickCrops = useMemo(() => {
+    if (cropOptions.length === 0) return [];
+    const list = [...cropOptions];
+    if (user?.cropId) {
+      const idx = list.findIndex((c) => c.id === user.cropId);
+      if (idx > 0) {
+        const [owned] = list.splice(idx, 1);
+        list.unshift(owned);
+      }
+    }
+    return list.slice(0, 6);
+  }, [cropOptions, user?.cropId]);
+
   const [selectedCropId, setSelectedCropId] = useState<number>(() =>
-    user?.cropId && user.cropId > 0 ? user.cropId : DEFAULT_MANDI_CROP_ID
+    user?.cropId && user.cropId > 0 ? user.cropId : 0
   );
   const hasManualCropSelectionRef = useRef(false);
 
+  const [manualDistrictsList, setManualDistrictsList] = useState<LocationDistrictItem[]>([]);
+  const [manualDistrictsLoading, setManualDistrictsLoading] = useState(false);
+
   const [hasManualLocation, setHasManualLocation] = useState(false);
-  const [selectedStateId, setSelectedStateId] = useState<number | undefined>(() => user?.stateId);
+  const [selectedStateId, setSelectedStateId] = useState<number | undefined>(
+    () => location.stateId ?? user?.stateId
+  );
   const [selectedDistrictId, setSelectedDistrictId] = useState<number | undefined>(
-    () => user?.districtId
+    () => location.districtId ?? user?.districtId
   );
 
+  const prevGlobalLocKeyRef = useRef(
+    `${location.stateId ?? ''}|${location.districtId ?? ''}|${location.state ?? ''}|${location.district ?? ''}`
+  );
   useEffect(() => {
-    if (!hasManualCropSelectionRef.current && user?.cropId && user.cropId > 0) {
-      setSelectedCropId(user.cropId);
+    const nextKey = `${location.stateId ?? ''}|${location.districtId ?? ''}|${location.state ?? ''}|${location.district ?? ''}`;
+    if (prevGlobalLocKeyRef.current !== nextKey) {
+      prevGlobalLocKeyRef.current = nextKey;
+      setHasManualLocation(false);
     }
-  }, [user?.cropId]);
+  }, [location.district, location.districtId, location.state, location.stateId]);
+
+  useEffect(() => {
+    if (hasManualCropSelectionRef.current) return;
+    if (user?.cropId && user.cropId > 0) {
+      setSelectedCropId(user.cropId);
+    } else if (cropOptions.length > 0 && selectedCropId <= 0) {
+      setSelectedCropId(cropOptions[0].id);
+    }
+  }, [cropOptions, selectedCropId, user?.cropId]);
+
+  const {
+    stateId: resolvedDefaultStateId,
+    districtId: resolvedDefaultDistrictId,
+    statesList,
+    districtsList: defaultDistrictsList,
+    statesLoading,
+    districtsLoading: defaultDistrictsLoading,
+    resolving: resolvingDefaultLocation,
+  } = useResolvedLocationIds({
+    stateName: userDefaultStateName || undefined,
+    districtName: userDefaultDistrictName || undefined,
+    explicitStateId: location.stateId ?? (!location.state ? user?.stateId : undefined),
+    explicitDistrictId: location.districtId ?? (!location.district ? user?.districtId : undefined),
+  });
+
+  const effectiveStateId = hasManualLocation ? selectedStateId : resolvedDefaultStateId;
+
+  // Fetch live Districts when manually overriding state to a different state ID
+  useEffect(() => {
+    if (!hasManualLocation || !selectedStateId || selectedStateId <= 0) {
+      setManualDistrictsList([]);
+      setManualDistrictsLoading(false);
+      return;
+    }
+    if (selectedStateId === resolvedDefaultStateId && defaultDistrictsList.length > 0) {
+      setManualDistrictsList(defaultDistrictsList);
+      setManualDistrictsLoading(false);
+      return;
+    }
+    const cached = getCachedDistricts(selectedStateId);
+    if (cached) {
+      setManualDistrictsList(cached);
+      setManualDistrictsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setManualDistrictsLoading(true);
+    fetchDistrictListApi(selectedStateId)
+      .then((list) => {
+        if (!cancelled) {
+          setManualDistrictsList(list);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setManualDistrictsList([]);
+      })
+      .finally(() => {
+        if (!cancelled) setManualDistrictsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultDistrictsList, hasManualLocation, resolvedDefaultStateId, selectedStateId]);
+
+  const districtsList = hasManualLocation ? manualDistrictsList : defaultDistrictsList;
+  const districtsLoading = hasManualLocation ? manualDistrictsLoading : defaultDistrictsLoading;
+
+  const effectiveDistrictId = hasManualLocation ? selectedDistrictId : resolvedDefaultDistrictId;
 
   useEffect(() => {
     if (!hasManualLocation) {
-      setSelectedStateId(user?.stateId);
-      setSelectedDistrictId(user?.districtId);
+      setSelectedStateId(resolvedDefaultStateId);
+      setSelectedDistrictId(resolvedDefaultDistrictId);
     }
-  }, [hasManualLocation, user?.districtId, user?.stateId]);
-
-  const [nearestMandis, setNearestMandis] = useState<NearestMandiRecord[]>([]);
-  const [searchType, setSearchType] = useState<NearestMandisSearchType>('nearest');
-  const [mandiMessage, setMandiMessage] = useState<string>('');
-  const [mandisLoading, setMandisLoading] = useState<boolean>(false);
-  const [mandisError, setMandisError] = useState<string | null>(null);
-  const [mandisNotFound, setMandisNotFound] = useState<boolean>(false);
-  const [refreshTick, setRefreshTick] = useState<number>(0);
-
-  const [knownStates, setKnownStates] = useState<Map<number, string>>(() => new Map());
-  const [knownDistricts, setKnownDistricts] = useState<
-    Map<number, { name: string; stateId: number }>
-  >(() => new Map());
-
-  const effectiveStateId = hasManualLocation ? selectedStateId : user?.stateId;
-  const effectiveDistrictId = hasManualLocation ? selectedDistrictId : user?.districtId;
+  }, [hasManualLocation, resolvedDefaultDistrictId, resolvedDefaultStateId]);
 
   const effectiveStateName = useMemo(() => {
-    if (effectiveStateId && knownStates.has(effectiveStateId)) {
-      return knownStates.get(effectiveStateId)!;
+    if (effectiveStateId) {
+      const found = statesList.find((s) => s.id === effectiveStateId);
+      if (found) return found.name;
     }
     return hasManualLocation ? undefined : userDefaultStateName || undefined;
-  }, [effectiveStateId, hasManualLocation, knownStates, userDefaultStateName]);
+  }, [effectiveStateId, hasManualLocation, statesList, userDefaultStateName]);
 
   const effectiveDistrictName = useMemo(() => {
-    if (effectiveDistrictId && knownDistricts.has(effectiveDistrictId)) {
-      return knownDistricts.get(effectiveDistrictId)!.name;
+    if (effectiveDistrictId) {
+      const found = districtsList.find((d) => d.id === effectiveDistrictId);
+      if (found) return found.name;
     }
     return hasManualLocation ? undefined : userDefaultDistrictName || undefined;
-  }, [effectiveDistrictId, hasManualLocation, knownDistricts, userDefaultDistrictName]);
+  }, [districtsList, effectiveDistrictId, hasManualLocation, userDefaultDistrictName]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setMandisLoading(true);
-    setMandisError(null);
-    setMandisNotFound(false);
+  const mandiUserId = resolvedAuthUserId ?? 3;
 
-    fetchNearestMandisApi(
-      {
-        userId: dynamicUserId,
-        cropId: selectedCropId,
-        ...(effectiveStateId ? { stateId: effectiveStateId } : {}),
-        ...(effectiveDistrictId ? { districtId: effectiveDistrictId } : {}),
-        ...(effectiveStateName ? { state: effectiveStateName } : {}),
-        ...(effectiveDistrictName ? { district: effectiveDistrictName } : {}),
-      },
-      controller.signal
-    )
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        if (!res.success || res.data.length === 0) {
-          setNearestMandis([]);
-          setSearchType(res.searchType || 'nearest');
-          setMandiMessage(res.message);
-          setMandisNotFound(true);
-          return;
-        }
+  const {
+    mandis: nearestMandis,
+    searchType,
+    loading: mandisLoading,
+    error: mandisError,
+    infoMessage: mandiInfoMessage,
+    refetch: refetchMandis,
+  } = useNearestMandis({
+    userId: mandiUserId,
+    cropId: selectedCropId,
+    stateId: effectiveStateId,
+    districtId: effectiveDistrictId,
+    enabled: selectedCropId > 0,
+    waitingForDeps:
+      (!hasManualLocation && resolvingDefaultLocation) ||
+      (isAuthenticated && resolvedAuthUserId === null),
+  });
 
-        setNearestMandis(res.data);
-        setSearchType(res.searchType);
-        setMandiMessage(res.message);
-        setMandisNotFound(false);
-
-        setKnownStates((prev) => {
-          const next = new Map(prev);
-          res.data.forEach((row) => {
-            if (row.state_id > 0 && row.state_name) {
-              next.set(row.state_id, row.state_name);
-            }
-          });
-          return next;
-        });
-        setKnownDistricts((prev) => {
-          const next = new Map(prev);
-          res.data.forEach((row) => {
-            if (row.district_id > 0 && row.district_name) {
-              next.set(row.district_id, { name: row.district_name, stateId: row.state_id });
-            }
-          });
-          return next;
-        });
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-          return;
-        }
-        setNearestMandis([]);
-        setMandisError(
-          err instanceof Error && err.message ? err.message : 'Unable to load nearest mandis.'
-        );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setMandisLoading(false);
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [
-    dynamicUserId,
-    selectedCropId,
-    effectiveStateId,
-    effectiveDistrictId,
-    effectiveStateName,
-    effectiveDistrictName,
-    refreshTick,
-  ]);
+  const mandisNotFound = !mandisLoading && !mandisError && nearestMandis.length === 0;
+  const mandiMessage = mandiInfoMessage || '';
 
   const selectedCropName = useMemo(() => {
     return (
       nearestMandis[0]?.crop_name ||
       cropOptions.find((c) => c.id === selectedCropId)?.label ||
       (selectedCropId === user?.cropId ? user?.primaryCrop : undefined) ||
-      'Paddy(Basmati)'
+      'Selected Crop'
     );
   }, [cropOptions, nearestMandis, selectedCropId, user?.cropId, user?.primaryCrop]);
 
@@ -297,18 +304,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     };
   }, [enrichedNearestMandis]);
 
-  const availableStates = useMemo(() => {
-    return Array.from(knownStates.entries())
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [knownStates]);
-
-  const availableDistricts = useMemo(() => {
-    return Array.from(knownDistricts.entries())
-      .filter(([, meta]) => !effectiveStateId || meta.stateId === effectiveStateId)
-      .map(([id, meta]) => ({ id, name: meta.name, stateId: meta.stateId }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [knownDistricts, effectiveStateId]);
+  const availableStates = statesList;
+  const availableDistricts = districtsList;
 
   const handleSelectCropId = useCallback((cropId: number) => {
     hasManualCropSelectionRef.current = true;
@@ -317,31 +314,9 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const handleResetLocation = useCallback(() => {
     setHasManualLocation(false);
-    setSelectedStateId(user?.stateId);
-    setSelectedDistrictId(user?.districtId);
-  }, [user?.districtId, user?.stateId]);
-
-  const [subscribedPhone, setSubscribedPhone] = useState(user?.phone || '');
-  const [isSubscribed, setIsSubscribed] = useState(false);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (isAuthenticated && user?.phone) {
-      setSubscribedPhone((prev) => prev || user.phone);
-    } else if (!isAuthenticated) {
-      setSubscribedPhone('');
-      setIsSubscribed(false);
-    }
-  }, [isAuthenticated, user?.phone]);
-
-  const handleSubscribe = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!subscribedPhone.trim()) return;
-    setIsSubscribed(true);
-    setActionNotice(
-      `Daily 7:00 AM mandi price alerts enabled for ${maskPhoneNumber(subscribedPhone) || subscribedPhone}.`
-    );
-  };
+    setSelectedStateId(resolvedDefaultStateId);
+    setSelectedDistrictId(resolvedDefaultDistrictId);
+  }, [resolvedDefaultDistrictId, resolvedDefaultStateId]);
 
   const searchModeLabel =
     searchType === 'nearest'
@@ -365,26 +340,6 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         <span className="text-[#113e2e] font-semibold">{t('mandi.title')}</span>
       </nav>
 
-      {actionNotice && (
-        <div
-          role="status"
-          className="px-4 py-3 rounded-xl bg-[#edf6ef] border border-[#bcd8c4] text-xs text-[#113e2e] flex items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-2 font-medium">
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>{actionNotice}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActionNotice(null)}
-            className="text-slate-500 hover:text-slate-800 p-1 rounded-lg cursor-pointer"
-            aria-label="Dismiss notice"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
       {/* Header & Single Clean Filter Form */}
       <section className="bg-white rounded-2xl p-6 border border-[#d6e5d8] space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
@@ -400,7 +355,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setRefreshTick((n) => n + 1)}
+            onClick={refetchMandis}
             disabled={mandisLoading}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#d6e5d8] bg-[#f8faf7] hover:bg-[#edf5ef] text-xs font-semibold text-[#113e2e] transition cursor-pointer disabled:opacity-60 self-start shrink-0 whitespace-nowrap"
           >
@@ -420,16 +375,25 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </label>
             <select
               id="mandi-crop-select"
-              value={selectedCropId}
-              onChange={(e) => handleSelectCropId(Number(e.target.value))}
+              value={selectedCropId || ''}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (val > 0) handleSelectCropId(val);
+              }}
               disabled={cropsLoading && cropOptions.length === 0}
               className="w-full h-10 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 cursor-pointer"
             >
-              {cropOptions.map((crop) => (
-                <option key={crop.id} value={crop.id}>
-                  {crop.label}
+              {cropOptions.length === 0 ? (
+                <option value="">
+                  {cropsLoading ? 'Loading crops...' : 'No crops available'}
                 </option>
-              ))}
+              ) : (
+                cropOptions.map((crop) => (
+                  <option key={crop.id} value={crop.id}>
+                    {crop.label}
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
@@ -443,6 +407,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             <select
               id="mandi-state-select"
               value={effectiveStateId ?? ''}
+              disabled={statesLoading && availableStates.length === 0}
               onChange={(e) => {
                 setHasManualLocation(true);
                 const nextState = e.target.value ? Number(e.target.value) : undefined;
@@ -452,9 +417,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               className="w-full h-10 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 cursor-pointer"
             >
               <option value="">
-                {!hasManualLocation && userDefaultStateName
-                  ? `${userDefaultStateName} (Default)`
-                  : 'All States'}
+                {statesLoading
+                  ? 'Loading states...'
+                  : !hasManualLocation && userDefaultStateName
+                    ? `${userDefaultStateName} (Default)`
+                    : 'All States'}
               </option>
               {availableStates.map((st) => (
                 <option key={st.id} value={st.id}>
@@ -486,16 +453,21 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             <select
               id="mandi-district-select"
               value={effectiveDistrictId ?? ''}
+              disabled={!effectiveStateId || districtsLoading}
               onChange={(e) => {
                 setHasManualLocation(true);
                 setSelectedDistrictId(e.target.value ? Number(e.target.value) : undefined);
               }}
-              className="w-full h-10 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 cursor-pointer"
+              className="w-full h-10 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 cursor-pointer disabled:opacity-60"
             >
               <option value="">
-                {!hasManualLocation && userDefaultDistrictName
-                  ? `${userDefaultDistrictName} (Default)`
-                  : 'All Districts'}
+                {districtsLoading
+                  ? 'Loading districts...'
+                  : !effectiveStateId
+                    ? 'Select state first'
+                    : !hasManualLocation && userDefaultDistrictName
+                      ? `${userDefaultDistrictName} (Default)`
+                      : 'All Districts'}
               </option>
               {availableDistricts.map((dist) => (
                 <option key={dist.id} value={dist.id}>
@@ -506,27 +478,37 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
           </div>
         </div>
 
-        {/* Quick-select common crops */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-slate-500 font-medium mr-1">Popular crops:</span>
-          {QUICK_CROPS.map((item) => {
-            const active = selectedCropId === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectCropId(item.id)}
-                className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
-                  active
-                    ? 'bg-[#113e2e] text-white'
-                    : 'bg-[#f4f7f5] text-slate-700 hover:bg-[#e6efe9]'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+        {/* Quick-select crops from live directory */}
+        {quickCrops.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500 font-medium mr-1">Quick select:</span>
+            {quickCrops.map((item) => {
+              const active = selectedCropId === item.id;
+              const isOwned = Boolean(isUsingAccountUserId && user?.cropId === item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (isOwned) {
+                      setHasManualLocation(false);
+                      setSelectedStateId(resolvedDefaultStateId);
+                      setSelectedDistrictId(resolvedDefaultDistrictId);
+                    }
+                    handleSelectCropId(item.id);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
+                    active
+                      ? 'bg-[#113e2e] text-white'
+                      : 'bg-[#f4f7f5] text-slate-700 hover:bg-[#e6efe9]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Clean 4-Metric Summary Strip */}
@@ -571,9 +553,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               {summaryStats.latestDate}
             </p>
             <span className="text-xs text-slate-600">
-              {isUsingAccountUserId && user?.location
-                ? user.location
-                : searchModeLabel}
+              {location.label || user?.location || searchModeLabel}
             </span>
           </div>
         </section>
@@ -610,7 +590,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setRefreshTick((n) => n + 1)}
+              onClick={refetchMandis}
               className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-red-800 hover:bg-red-100/50 cursor-pointer"
             >
               Retry
@@ -752,69 +732,25 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </div>
       </section>
 
-      {/* Compact Price Alert Form & AI Assistant Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <form
-          onSubmit={handleSubscribe}
-          className="lg:col-span-8 bg-white rounded-2xl p-6 border border-[#d6e5d8] flex flex-col sm:flex-row sm:items-end justify-between gap-4"
-        >
-          <div className="flex-1 space-y-2">
-            <div className="flex items-center gap-2 text-[#113e2e] font-bold text-sm">
-              <BellRing className="w-4 h-4 text-[#d89c22]" />
-              <span>Daily 7:00 AM Mandi Price Alerts</span>
-            </div>
-            <label htmlFor="mandi-alert-phone" className="block text-xs text-slate-600">
-              Receive morning rates for {selectedCropName} via SMS / WhatsApp.
-            </label>
-            <input
-              id="mandi-alert-phone"
-              type="tel"
-              required
-              value={subscribedPhone}
-              onChange={(e) => setSubscribedPhone(e.target.value)}
-              placeholder="Enter 10-digit mobile number"
-              className="w-full h-10 px-3.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-sm font-medium text-slate-900 tabular-nums"
-            />
-          </div>
-          <div className="flex items-center gap-3 shrink-0">
-            {!isAuthenticated && (
-              <button
-                type="button"
-                onClick={() => dispatch(openAuthModal())}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#113e2e] hover:underline cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign In</span>
-              </button>
-            )}
-            <button
-              type="submit"
-              className="h-10 px-5 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-bold transition cursor-pointer whitespace-nowrap"
-            >
-              {isSubscribed ? 'Subscribed' : 'Subscribe Free'}
-            </button>
-          </div>
-        </form>
-
-        <div className="lg:col-span-4 bg-[#f2f8f4] rounded-2xl p-6 border border-[#cbe2d1] flex flex-col justify-between gap-4">
-          <div className="space-y-1">
-            <h3 className="font-serif font-bold text-base text-[#113e2e]">
-              Need selling guidance?
-            </h3>
-            <p className="text-xs text-slate-600">
-              Ask SiraHub AI when to sell or hold {selectedCropName} based on local mandi trends.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={triggerAi}
-            className="w-full h-10 px-4 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4 text-[#e5b54f]" />
-            <span>Ask Dost AI</span>
-          </button>
+      {/* AI Selling Guidance Card */}
+      <section className="bg-[#f2f8f4] rounded-2xl p-6 border border-[#cbe2d1] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h3 className="font-serif font-bold text-base text-[#113e2e]">
+            Need selling guidance for {selectedCropName}?
+          </h3>
+          <p className="text-xs text-slate-600">
+            Ask SiraHub AI when to sell or hold {selectedCropName} based on live mandi rates and transport net returns.
+          </p>
         </div>
-      </div>
+        <button
+          type="button"
+          onClick={triggerAi}
+          className="h-10 px-5 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <Sparkles className="w-4 h-4 text-[#e5b54f]" />
+          <span>Ask Dost AI</span>
+        </button>
+      </section>
     </div>
   );
 };

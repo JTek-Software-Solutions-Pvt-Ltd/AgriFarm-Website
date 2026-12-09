@@ -517,6 +517,48 @@ export function describeImdWarningColor(colorCode?: string | null, warningCode?:
   };
 }
 
+export interface ActiveImdWarningEntry {
+  day: number;
+  dayLabel: string;
+  label: string;
+  severity: 'high' | 'medium';
+  district: string;
+  dateLabel: string;
+}
+
+export function getActiveImdWarningEntries(
+  warnings?: ImdDistrictWarning | null
+): ActiveImdWarningEntry[] {
+  if (!warnings) return [];
+  const entries = [
+    { day: 1, dayLabel: 'Day 1 (Today)', color: warnings.Day1_Color, code: warnings.Day_1 },
+    { day: 2, dayLabel: 'Day 2', color: warnings.Day2_Color, code: warnings.Day_2 },
+    { day: 3, dayLabel: 'Day 3', color: warnings.Day3_Color, code: warnings.Day_3 },
+    { day: 4, dayLabel: 'Day 4', color: warnings.Day4_Color, code: warnings.Day_4 },
+    { day: 5, dayLabel: 'Day 5', color: warnings.Day5_Color, code: warnings.Day_5 },
+  ];
+  const district = (warnings.District || '').trim();
+  const dateLabel = (warnings.Date || '').trim();
+
+  return entries
+    .filter((entry) => {
+      const c = String(entry.color || '').trim();
+      return c === '1' || c === '2' || c === '3';
+    })
+    .map((entry) => {
+      const meta = describeImdWarningColor(entry.color, entry.code);
+      const c = String(entry.color || '').trim();
+      return {
+        day: entry.day,
+        dayLabel: entry.dayLabel,
+        label: meta.label,
+        severity: c === '1' || c === '2' ? 'high' : 'medium',
+        district,
+        dateLabel,
+      };
+    });
+}
+
 export function describeImdRainfallCategory(category?: string | null): {
   label: string;
   badgeCls: string;

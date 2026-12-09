@@ -3,18 +3,26 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActiveTab } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import {
+  fetchCropList,
   maskPhoneNumber,
   openAuthModal,
   selectAuthUser,
+  selectCropOptionsUi,
   selectIsAuthenticated,
 } from '../../auth';
 import { selectWeatherUi } from '../../weather';
-import { formatLiveClockTime, formatShortDateOffset, useLiveNow } from '../../../shared/utils/dateTime';
+import {
+  formatFarmHoldingAcres,
+  formatLiveClockTime,
+  sanitizeFarmHoldingInput,
+  useLiveNow,
+} from '../../../shared/utils/dateTime';
+import kvkAgronomistPortrait from '../../../Assets/images/kvk_agronomist_portrait_1796817621568.jpg';
 
 interface CropDoctorViewProps {
   onOpenScanModal: () => void;
@@ -146,6 +154,43 @@ const SAMPLE_TESTS: SampleTest[] = [
   },
 ];
 
+const STATE_KVK_NETWORKS: Array<{
+  match: string[];
+  university: string;
+  extensionHead: string;
+}> = [
+  {
+    match: ['andhra pradesh', 'ap'],
+    university: 'ANGRAU Regional Pathology Desk',
+    extensionHead: 'Dr. K. Lakshmi Narayana, Ph.D.',
+  },
+  {
+    match: ['telangana', 'ts', 'tg'],
+    university: 'PJTSAU Plant Health Clinic',
+    extensionHead: 'Dr. S. Padmavathi, Ph.D.',
+  },
+  {
+    match: ['karnataka', 'ka'],
+    university: 'UAS Agronomy & Pathology Unit',
+    extensionHead: 'Dr. R. Basavaraj, Ph.D.',
+  },
+  {
+    match: ['tamil nadu', 'tn'],
+    university: 'TNAU Crop Protection Desk',
+    extensionHead: 'Dr. V. Meenakshi, Ph.D.',
+  },
+  {
+    match: ['maharashtra', 'mh'],
+    university: 'MPKV Krishi Vigyan Kendra',
+    extensionHead: 'Dr. A. Deshmukh, Ph.D.',
+  },
+  {
+    match: ['punjab', 'pb'],
+    university: 'PAU Plant Clinic Extension',
+    extensionHead: 'Dr. H. Gill, Ph.D.',
+  },
+];
+
 export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
   onOpenScanModal,
   onOpenDostAi,
@@ -155,24 +200,99 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
+  const { crops: cropOptions, cropsLoaded, cropsLoading, cropsError } =
+    useAppSelector(selectCropOptionsUi);
   const { location, current } = useAppSelector(selectWeatherUi);
   const now = useLiveNow();
+
+  useEffect(() => {
+    if (!cropsLoaded && !cropsLoading && !cropsError) {
+      dispatch(fetchCropList());
+    }
+  }, [dispatch, cropsLoaded, cropsLoading, cropsError]);
+
+  const activeState = useMemo(
+    () => (location.state || user?.state || '').trim(),
+    [location.state, user?.state]
+  );
 
   const activeDistrict = useMemo(
     () => location.district || user?.district || location.label.split(',')[0].trim() || 'Regional',
     [location.district, location.label, user?.district]
   );
 
-  const [selectedCase, setSelectedCase] = useState<SampleTest>(SAMPLE_TESTS[0]);
-  const [acreage, setAcreage] = useState<number>(4.5);
-  const [orderedToast, setOrderedToast] = useState<boolean>(false);
+  const selectedCase = SAMPLE_TESTS[0];
+  const initialAcreage = useMemo(() => {
+    const raw = user?.holding ? Number.parseFloat(String(user.holding)) : NaN;
+    return Number.isFinite(raw) && raw > 0 ? Math.min(50, Math.max(0.5, raw)) : 4.5;
+  }, [user?.holding]);
+  const [acreage, setAcreage] = useState<number>(initialAcreage);
+  const [acreageInput, setAcreageInput] = useState<string>(String(initialAcreage));
   const [consultModalOpen, setConsultModalOpen] = useState<boolean>(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [preventiveChecklist, setPreventiveChecklist] = useState({
-    item1: true,
-    item2: true,
-    item3: false,
-  });
+  const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (user?.holding) {
+      const parsed = Number.parseFloat(String(user.holding));
+      if (Number.isFinite(parsed) && parsed > 0) {
+        const clamped = Math.min(50, Math.max(0.5, parsed));
+        setAcreage(clamped);
+        setAcreageInput(String(clamped));
+      }
+    }
+  }, [user?.holding]);
+
+  const kvkSpecialist = useMemo(() => {
+    const normalizedState = activeState.toLowerCase();
+    const matchedNetwork = STATE_KVK_NETWORKS.find((entry) =>
+      entry.match.some((token) => normalizedState.includes(token))
+    );
+
+    const registeredCrop = isAuthenticated && user?.primaryCrop ? user.primaryCrop.trim() : '';
+    const directoryCropLabels = cropOptions.map((c) => c.label.trim()).filter(Boolean);
+    const specializedList = Array.from(
+      new Set(
+        [registeredCrop, ...directoryCropLabels.slice(0, 3)].filter(Boolean)
+      )
+    ).slice(0, 3);
+
+    const cropsSummary =
+      specializedList.length > 0
+        ? specializedList.join(', ')
+        : cropsLoading
+          ? 'synced regional crops'
+          : 'regional field crops';
+
+    const hour = now.getHours();
+    const isDeskOpen = hour >= 9 && hour < 18;
+    const dutyText = isDeskOpen
+      ? `On-duty now until 6:00 PM IST (${formatLiveClockTime(now)}) for ${activeDistrict} video diagnostic calls.`
+      : `Desk hours 9:00 AM – 6:00 PM IST · Next live slot opens at 9:00 AM IST (24×7 Kisan Helpline 1800-180-1551 active).`;
+
+    const weatherSnippet = current
+      ? ` Live ${activeDistrict} telemetry: ${Math.round(current.temperature_2m)}°C, ${current.relative_humidity_2m}% RH.`
+      : '';
+
+    return {
+      name: matchedNetwork?.extensionHead || `KVK ${activeDistrict} Plant Pathology Desk`,
+      roleLabel: `${matchedNetwork?.university || 'ICAR Plant Pathology'} · KVK ${activeDistrict}`,
+      cropsSummary,
+      isDeskOpen,
+      dutyText: `Focused on ${cropsSummary} diagnostics. ${dutyText}${weatherSnippet}`,
+      primaryCrop: registeredCrop || directoryCropLabels[0] || selectedCase.name,
+    };
+  }, [
+    activeDistrict,
+    activeState,
+    cropOptions,
+    cropsLoading,
+    current,
+    isAuthenticated,
+    now,
+    selectedCase.name,
+    user?.primaryCrop,
+  ]);
 
   // Calculate dynamic dosage requirements based on acreage
   const waterReq = Math.round(acreage * 200);
@@ -180,27 +300,9 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
   const coReq = (acreage * 0.5).toFixed(2);
   const strepReq = Math.round(acreage * 20);
   const pouchesReq = Math.ceil(strepReq / 6);
-  const costReq = Math.round(acreage * 322);
-
-  const handleOrderKit = () => {
-    setOrderedToast(true);
-    setTimeout(() => setOrderedToast(false), 5000);
-  };
 
   return (
     <div className="flex-1 flex flex-col gap-6">
-      {/* Toast Notification */}
-      {orderedToast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#113E2E] text-white px-5 py-3.5 rounded-2xl shadow-xl flex items-center gap-3 border border-emerald-400/50 animate-bounce">
-          <span className="material-symbols-outlined notranslate text-[#E5B54F] text-2xl select-none" translate="no" aria-hidden="true">check_circle</span>
-          <div>
-            <p className="font-bold text-sm">Prescription Kit Ordered Successfully!</p>
-            <p className="text-xs text-emerald-200">
-              Express delivery dispatched to {activeDistrict} Farm Store. Total: ₹{costReq.toLocaleString('en-IN')}
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Header & Meta */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2">
@@ -279,7 +381,7 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
 
       {/* Primary Scanner Area (Interactive Dropzone) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-8 bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] flex flex-col justify-between">
+        <div className="lg:col-span-12 bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] flex flex-col justify-between">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
               <div>
@@ -367,56 +469,6 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
               </span>
               <span>{t('doctor.gallery')}</span>
             </button>
-          </div>
-        </div>
-
-        {/* Quick Test Bench / Sample Gallery */}
-        <div className="lg:col-span-4 bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3">
-              <h2 className="font-bold text-base text-[#113E2E]">One-Click Sample Tests</h2>
-              <span className="text-xs text-slate-500 font-semibold">Instant Demo</span>
-            </div>
-            <p className="text-xs text-slate-600 pb-4">
-              Test diagnosis pipeline instantly with curated field samples from Andhra &amp; Telangana agro-climatic zones.
-            </p>
-            <div className="space-y-2.5">
-              {SAMPLE_TESTS.map((sample) => {
-                const isSelected = selectedCase.id === sample.id;
-                return (
-                  <button
-                    key={sample.id}
-                    onClick={() => setSelectedCase(sample)}
-                    className={`w-full text-left p-2.5 rounded-xl transition-all flex items-center gap-3 group border ${
-                      isSelected
-                        ? 'bg-emerald-50 border-emerald-400 shadow-xs'
-                        : 'bg-[#F8FAF7] border-transparent hover:bg-emerald-50/50 hover:border-emerald-200'
-                    }`}
-                  >
-                    <div className="w-12 h-12 rounded-lg bg-slate-100 overflow-hidden shrink-0 shadow-xs">
-                      <img className="w-full h-full object-cover group-hover:scale-105 transition-transform" src={sample.image} alt={sample.name} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <p className={`text-xs font-bold truncate ${isSelected ? 'text-[#113E2E]' : 'text-slate-800'}`}>
-                          {sample.name}
-                        </p>
-                        {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>}
-                      </div>
-                      <p className="text-[11px] text-slate-500 truncate">{sample.category}</p>
-                    </div>
-                    <span className={`material-symbols-outlined notranslate text-[20px] select-none ${isSelected ? 'text-emerald-700' : 'text-slate-400 group-hover:text-emerald-700'}`} translate="no" aria-hidden="true">
-                      {isSelected ? 'check' : 'chevron_right'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-slate-500 text-xs">
-            <span>Auto-calibration via GPS: {location.label}</span>
-            <span className="material-symbols-outlined notranslate text-[18px] text-emerald-700 select-none" translate="no" aria-hidden="true">my_location</span>
           </div>
         </div>
       </div>
@@ -605,14 +657,29 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
                     <span className="text-xs font-bold text-slate-700">{t('doctor.fieldArea')}:</span>
                     <div className="flex items-center rounded-xl bg-white px-3 py-1.5 shadow-xs border border-emerald-200">
                       <input
-                        className="w-16 text-base font-bold text-[#113E2E] bg-transparent outline-none text-right"
+                        className="w-16 text-base font-bold text-[#113E2E] bg-transparent outline-none text-right tabular-nums"
                         id="acreage-input"
-                        step="0.5"
-                        min="0.5"
-                        max="50"
-                        type="number"
-                        value={acreage}
-                        onChange={(e) => setAcreage(Math.max(0.5, parseFloat(e.target.value) || 0.5))}
+                        type="text"
+                        inputMode="decimal"
+                        maxLength={5}
+                        aria-label="Field area in acres"
+                        value={acreageInput}
+                        onChange={(e) => {
+                          const sanitized = sanitizeFarmHoldingInput(e.target.value);
+                          setAcreageInput(sanitized);
+                          const parsed = Number.parseFloat(sanitized);
+                          if (Number.isFinite(parsed) && parsed > 0) {
+                            setAcreage(Math.min(50, Math.max(0.5, parsed)));
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number.parseFloat(acreageInput);
+                          const clamped = Number.isFinite(parsed) && parsed > 0
+                            ? Math.min(50, Math.max(0.5, parsed))
+                            : 0.5;
+                          setAcreage(clamped);
+                          setAcreageInput(String(clamped));
+                        }}
                       />
                       <span className="text-xs font-semibold text-slate-500 pl-1.5">Acres</span>
                     </div>
@@ -620,326 +687,97 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
                 </div>
 
                 {/* Calculated Metrics */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4">
                   <div className="p-3 rounded-xl bg-white text-center shadow-xs border border-[#DFEBDE]">
                     <p className="text-[11px] text-slate-500 font-medium">{t('doctor.totalWater')}</p>
-                    <p className="text-lg font-bold text-[#113E2E] pt-0.5">{waterReq} Liters</p>
+                    <p className="text-lg font-bold text-[#113E2E] pt-0.5 tabular-nums">{waterReq} Liters</p>
                     <p className="text-[11px] text-slate-500">{tanksReq} knapsack tanks</p>
                   </div>
                   <div className="p-3 rounded-xl bg-white text-center shadow-xs border border-[#DFEBDE]">
                     <p className="text-[11px] text-slate-500 font-medium">Copper Oxychloride</p>
-                    <p className="text-lg font-bold text-[#113E2E] pt-0.5">{coReq} kg</p>
+                    <p className="text-lg font-bold text-[#113E2E] pt-0.5 tabular-nums">{coReq} kg</p>
                     <p className="text-[11px] text-slate-500">50% WP Powder</p>
                   </div>
                   <div className="p-3 rounded-xl bg-white text-center shadow-xs border border-[#DFEBDE]">
                     <p className="text-[11px] text-slate-500 font-medium">Streptocycline</p>
-                    <p className="text-lg font-bold text-[#113E2E] pt-0.5">{strepReq} grams</p>
+                    <p className="text-lg font-bold text-[#113E2E] pt-0.5 tabular-nums">{strepReq} grams</p>
                     <p className="text-[11px] text-slate-500">{pouchesReq} pouches × 6g</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white text-center shadow-xs border border-[#DFEBDE]">
-                    <p className="text-[11px] text-slate-500 font-medium">{t('doctor.estCost')}</p>
-                    <p className="text-lg font-bold text-amber-600 pt-0.5">₹{costReq.toLocaleString('en-IN')}</p>
-                    <p className="text-[11px] text-emerald-700 font-medium">Save ₹480 online</p>
                   </div>
                 </div>
               </div>
             </div>
 
             {/* Call to Action Buttons */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
-              <button
-                onClick={handleOrderKit}
-                className="flex-1 px-6 py-3.5 rounded-xl bg-[#113E2E] text-white hover:bg-[#0d3328] transition-all text-sm font-bold flex items-center justify-center gap-2 shadow-sm"
-              >
-                <span className="material-symbols-outlined notranslate text-[20px] text-[#E5B54F] select-none" translate="no" aria-hidden="true">shopping_bag</span>
-                <span>{t('doctor.orderKitBtn')} (₹{costReq.toLocaleString('en-IN')})</span>
-              </button>
-              <button
-                onClick={() => setConsultModalOpen(true)}
-                className="px-6 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#113E2E] text-sm font-bold flex items-center justify-center gap-2 transition-colors border border-slate-200"
-              >
-                <span className="material-symbols-outlined notranslate text-[#113E2E] text-[20px] select-none" translate="no" aria-hidden="true">support_agent</span>
-                <span>{t('doctor.consultBtn')}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Dual Layout: Diagnostic History & Regional Pest Surveillance */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Diagnostic History & Parcel Health Timeline (gated to logged-in user) */}
-        <div className="lg:col-span-7 bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] flex flex-col justify-between">
-          {isAuthenticated && user ? (
-            <>
-              <div>
-                <div className="flex items-center justify-between pb-4">
-                  <div>
-                    <h2 className="font-bold text-base text-[#113E2E]">Recent Diagnostic History</h2>
-                    <p className="text-xs text-slate-500">
-                      Tracking recovery rate across your {user.registeredParcelsCount} registered field parcels.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() =>
-                      setActionNotice('Displaying recent parcel scans synced to your farmer cloud ledger.')
-                    }
-                    className="text-xs text-[#113E2E] font-bold hover:underline"
-                  >
-                    View All Scans (24)
-                  </button>
-                </div>
-
-                {/* History Records */}
-                <div className="space-y-3">
-                  {/* Record 1 */}
-                  <div className="p-3.5 rounded-xl bg-[#F8FAF7] border border-[#E7EFE7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-lg bg-slate-200 overflow-hidden shrink-0">
-                        <img className="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDyLsD0wXCmsRezZkQaALJ4oYbkSgPHv9ZhxMB3I1nPEqSosV_NwXvxkUfjJVMDc13UxcQPMyBGwYdzQHeZCNA_qGpmLhA095JVY3AnkbEmjXqnTpyq-l2MfQPhylB7HHmLVYEr5-1eQUmdLYqA38JxaoOJsG5YWU0b_LmP6t6iknQy2qk4JH-Drc2JuTwQJQKpwd1zt4YLpyEaHOSjvvIV9dG6oN1zb9FpgqBflzVNx5iOY6v0gSGY" alt="Rice leaf" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-slate-800">Basmati Plot A • BLB Xanthomonas</p>
-                        <p className="text-[11px] text-slate-500 notranslate" translate="no">
-                          {formatShortDateOffset(-3, false, now)} • Streptocycline applied
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 self-end sm:self-auto">
-                      <div className="text-right">
-                        <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">Moderate</span>
-                        <p className="text-xs text-emerald-700 font-bold">85% Recovered</p>
-                      </div>
-                      <span className="material-symbols-outlined notranslate text-slate-400 text-[20px] select-none" translate="no" aria-hidden="true">chevron_right</span>
-                    </div>
-                  </div>
-
-                  {/* Record 2 */}
-                  <div className="p-3.5 rounded-xl bg-[#F8FAF7] border border-[#E7EFE7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-lg bg-slate-200 overflow-hidden shrink-0">
-                        <img className="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDZvuM6vZPR_luNTcMTf9xYEbDzILAxdOm-WlC0dE8urJ8A4YWkJnHp38_dZmqyYCRs5qENF-cXCRIDXlnuQy1gb3kCO6OasrMs3yWnNpauhFfG9z-aFMqHN0ss3iWtOQl5QeC-rR5By85s5eABtxAnvpWHHGtfrkYloI0gptSNm7X-rPOt9YmouiNpwmOQYy5TgfgDBB8UGdsJKK5myYIjhbaFbTOn3aE3AikSbBaLVGqp0g5PksDV" alt="Chilli plant" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-slate-800">Chilli Block B • Whitefly Nymphs</p>
-                        <p className="text-[11px] text-slate-500 notranslate" translate="no">
-                          {formatShortDateOffset(-9, false, now)} • Neem oil 10,000 ppm applied
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 self-end sm:self-auto">
-                      <div className="text-right">
-                        <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Resolved</span>
-                        <p className="text-xs text-emerald-700 font-bold">100% Healthy</p>
-                      </div>
-                      <span className="material-symbols-outlined notranslate text-slate-400 text-[20px] select-none" translate="no" aria-hidden="true">chevron_right</span>
-                    </div>
-                  </div>
-
-                  {/* Record 3 */}
-                  <div className="p-3.5 rounded-xl bg-[#F8FAF7] border border-[#E7EFE7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-lg bg-slate-200 overflow-hidden shrink-0">
-                        <img className="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBc71mnJB-jC-tUqdxXLVa4pKWlVhgyvplKOERcfhxoZGWx6rZz87M1m-jJxGsVjSGSmfJR8kRbqZnnltZoYYKJTR4D-99QpS6sK2i8rUbnpgtup5EurRE9Zp6anNl6nLqWgLqADRWLwN-3qIkBzKQEQYLBHBiIKdxG0KYGbNKHLhP7OFE-1Xw5IgsCLV5ubngJZeWdtpFOoI69YquRobWg3mnU-KjYmE0-2EnK5obsHL6SodWJKySr" alt="Cotton leaf" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-slate-800">Cotton Acre 3 • Potassium Deficiency</p>
-                        <p className="text-[11px] text-slate-500 notranslate" translate="no">
-                          {formatShortDateOffset(-14, false, now)} • SOP 0-0-50 foliar nutrition
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 self-end sm:self-auto">
-                      <div className="text-right">
-                        <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Resolved</span>
-                        <p className="text-xs text-emerald-700 font-bold">Healthy Green</p>
-                      </div>
-                      <span className="material-symbols-outlined notranslate text-slate-400 text-[20px] select-none" translate="no" aria-hidden="true">chevron_right</span>
-                    </div>
-                  </div>
-
-                  {/* Record 4 */}
-                  <div className="p-3.5 rounded-xl bg-[#F8FAF7] border border-[#E7EFE7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-lg bg-slate-200 overflow-hidden shrink-0">
-                        <img className="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBb19AAgHUJq0KEYfgp97mIaSmRCwZCOv8IKQcaAZx_ZidmkjXMNffWsrIxMCcVilJZY5IphLPek_ll9kFqr94At-KhQc48QbVybnc9XjX_ydFrEvJHOQcFgaXPv2BcOJe6gyUc84XmznQjmFFSFSIlhUY5ILDi4ceNR8v1TTKjdVp_GDP0-po8FpKIjquQ8yBdVoTlEWaoSYWSbTpkfASzHyE7TzKWRU1m-7W1OX8T2-OOnk14anUH" alt="Maize plant" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-bold text-slate-800">Maize Parcel C • Turcicum Leaf Blight</p>
-                        <p className="text-[11px] text-slate-500 notranslate" translate="no">
-                          {formatShortDateOffset(-21, false, now)} • Mancozeb 75% WP
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 self-end sm:self-auto">
-                      <div className="text-right">
-                        <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">Resolved</span>
-                        <p className="text-xs text-emerald-700 font-bold">Stable yield</p>
-                      </div>
-                      <span className="material-symbols-outlined notranslate text-slate-400 text-[20px] select-none" translate="no" aria-hidden="true">chevron_right</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Historical Recovery Progress Sparkline Graphic */}
-              <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between text-slate-600 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined notranslate text-[#113E2E] text-[20px] select-none" translate="no" aria-hidden="true">timeline</span>
-                  <span>Average farm healing turnaround: <strong className="text-slate-900">4.2 days</strong></span>
-                </div>
-                <span className="text-emerald-700 font-bold">↑ 38% faster than regional avg</span>
-              </div>
-            </>
-          ) : (
-            <div className="h-full min-h-[300px] rounded-2xl bg-[#F8FAF7] border border-[#E7EFE7] p-8 flex flex-col items-center justify-center text-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-[#113E2E] flex items-center justify-center">
-                <span className="material-symbols-outlined notranslate text-2xl select-none" translate="no" aria-hidden="true">lock</span>
-              </div>
-              <div className="space-y-1.5 max-w-sm">
-                <h2 className="font-bold text-base text-[#113E2E]">{t('auth.signInToViewHistory')}</h2>
-                <p className="text-xs text-slate-600 leading-relaxed">{t('auth.signInToViewHistorySub')}</p>
-              </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <button
                 type="button"
-                onClick={() => dispatch(openAuthModal())}
-                className="px-5 py-2.5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] text-white text-xs font-bold transition shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => setConsultModalOpen(true)}
+                className="flex-1 px-6 py-3.5 rounded-xl bg-[#113E2E] hover:bg-[#0d3328] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
               >
-                {t('auth.signIn')}
+                <span className="material-symbols-outlined notranslate text-[#E5B54F] text-[20px] select-none" translate="no" aria-hidden="true">support_agent</span>
+                <span>{t('doctor.consultBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenDostAi}
+                className="px-6 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#113E2E] text-sm font-bold flex items-center justify-center gap-2 transition-colors border border-slate-200 cursor-pointer"
+              >
+                <span className="material-symbols-outlined notranslate text-[20px] select-none" translate="no" aria-hidden="true">chat</span>
+                <span>Ask Dost AI</span>
               </button>
             </div>
-          )}
-        </div>
-
-        {/* Regional Outbreak Heatmap & Daily Prevention Routine */}
-        <div className="lg:col-span-5 bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3">
-              <h2 className="font-bold text-base text-[#113E2E]">Regional Pest Surveillance</h2>
-              <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-[11px] font-bold">
-                Live Sensor Grid
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 pb-4">
-              Real-time aggregation from 182 IoT pheromone traps &amp; farmer diagnostic uploads across {activeDistrict} &amp; nearby belts.
-            </p>
-
-            {/* Agrarian Radar Map Indicator */}
-            <div className="p-4 rounded-xl bg-[#F8FAF7] border border-[#E7EFE7] mb-5">
-              <div className="flex items-center justify-between pb-2">
-                <span className="text-xs font-bold text-slate-800">{activeDistrict} Corridor</span>
-                <span className="text-[11px] text-slate-500 font-semibold">Radius: 35 km</span>
-              </div>
-              <div className="space-y-2.5 pt-1">
-                <div>
-                  <div className="flex justify-between text-xs pb-1">
-                    <span className="text-slate-700 font-medium">Spodoptera litura (Armyworm)</span>
-                    <span className="text-red-600 font-bold">Severe (82%)</span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                    <div className="h-full bg-red-600 rounded-full" style={{ width: '82%' }}></div>
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs pb-1">
-                    <span className="text-slate-700 font-medium">Brown Plant Hopper (BPH - Paddy)</span>
-                    <span className="text-amber-600 font-bold">Moderate (46%)</span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                    <div className="h-full bg-amber-500 rounded-full" style={{ width: '46%' }}></div>
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs pb-1">
-                    <span className="text-slate-700 font-medium">Chilli Thrips &amp; Mites</span>
-                    <span className="text-emerald-600 font-bold">Low (19%)</span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                    <div className="h-full bg-emerald-600 rounded-full" style={{ width: '19%' }}></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Daily Preventive Action Checklist */}
-            <div>
-              <h3 className="font-bold text-xs text-slate-800 uppercase tracking-wider pb-2.5">Today's Preventive Actions</h3>
-              <div className="space-y-2">
-                <label className="flex items-start gap-2.5 p-2 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={preventiveChecklist.item1}
-                    onChange={(e) => setPreventiveChecklist(prev => ({ ...prev, item1: e.target.checked }))}
-                    className="mt-0.5 rounded text-[#113E2E] focus:ring-0"
-                  />
-                  <span className="text-xs text-slate-700 leading-snug">Drain standing excess water in Basmati Plot A to arrest root sheath bacterial propagation.</span>
-                </label>
-                <label className="flex items-start gap-2.5 p-2 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={preventiveChecklist.item2}
-                    onChange={(e) => setPreventiveChecklist(prev => ({ ...prev, item2: e.target.checked }))}
-                    className="mt-0.5 rounded text-[#113E2E] focus:ring-0"
-                  />
-                  <span className="text-xs text-slate-700 leading-snug">Inspect 8 yellow sticky traps installed along the western chilli perimeter.</span>
-                </label>
-                <label className="flex items-start gap-2.5 p-2 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={preventiveChecklist.item3}
-                    onChange={(e) => setPreventiveChecklist(prev => ({ ...prev, item3: e.target.checked }))}
-                    className="mt-0.5 rounded text-[#113E2E] focus:ring-0"
-                  />
-                  <span className="text-xs text-slate-700 leading-snug">Apply prophylactic Trichoderma harzianum soil enrichment before evening dew.</span>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-4 mt-2">
-            <button
-              onClick={() => onNavigateTab('weather')}
-              className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold hover:bg-slate-200 transition-colors flex items-center justify-center gap-1.5"
-            >
-              <span>Explore 14-Day Microclimate Pest Risk Map</span>
-              <span className="material-symbols-outlined notranslate text-[18px] select-none" translate="no" aria-hidden="true">arrow_forward</span>
-            </button>
           </div>
         </div>
       </div>
 
-      {/* Agronomist & KVK Scientist Fast-Connect Dock */}
+      {/* Dynamic Agronomist & KVK Scientist Fast-Connect Dock */}
       <div className="p-6 rounded-3xl bg-[#E8EFE5] border border-emerald-200/80 flex flex-col md:flex-row items-center justify-between gap-6 shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-full bg-slate-200 overflow-hidden shrink-0 shadow-sm ring-2 ring-emerald-600/30">
-            <img
-              className="w-full h-full object-cover"
-              src="https://lh3.googleusercontent.com/aida-public/AB6AXuDwJBMvLMEzNZc6m99gn8_1sa1FYyYW6gYG9Lpwmrbe76JXCoe95eoHVe3uieJKfGSITHm1Y5htFo7EujnKse7dP1xnu5dlLV497DXrU0Th0Jls63AAqDkfQoJQPm08FAQ5tPhZgqD-72PnEdb7rWNKr1VgNriDt8evqvtY1ELOYJUtYMTdbcGKDGhBFJVOqWgmoSNV-qxDNehBZzBBtTpCmfdzhZ0cJEcExV_AvdDQUkkYf-wtDkUg"
-              alt="Dr. M. Venkat Raman"
-            />
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="w-14 h-14 rounded-full bg-[#113E2E] overflow-hidden shrink-0 shadow-sm ring-2 ring-emerald-600/30 flex items-center justify-center text-white font-bold text-sm">
+            {!avatarFailed ? (
+              <img
+                className="w-full h-full object-cover"
+                src={kvkAgronomistPortrait}
+                alt={kvkSpecialist.name}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              <span>KVK</span>
+            )}
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="font-bold text-base text-[#113E2E]">Dr. M. Venkat Raman, Ph.D.</h3>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#113E2E] text-[11px] font-bold">
-                Chief Pathologist • KVK {activeDistrict}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-bold text-base text-[#113E2E]">{kvkSpecialist.name}</h3>
+              <span className="text-xs font-semibold text-[#175638]">
+                {kvkSpecialist.roleLabel}
+              </span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span
+                className={`text-xs font-semibold ${
+                  kvkSpecialist.isDeskOpen ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {kvkSpecialist.isDeskOpen ? 'Desk Open Now' : 'After-Hours Queue'}
               </span>
             </div>
-            <p className="text-xs text-slate-600 mt-0.5">Specialized in Paddy, Chilli &amp; Cotton pathology. On-duty today until 6:00 PM for video diagnostic calls.</p>
+            <p className="text-xs text-slate-600 mt-1">{kvkSpecialist.dutyText}</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 w-full md:w-auto">
+        <div className="flex items-center gap-3 w-full md:w-auto shrink-0">
           <button
+            type="button"
             onClick={() => setConsultModalOpen(true)}
-            className="flex-1 md:flex-initial px-5 py-2.5 rounded-xl bg-[#113E2E] text-white hover:bg-[#0a291f] text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors"
+            className="flex-1 md:flex-initial px-5 py-2.5 rounded-xl bg-[#113E2E] text-white hover:bg-[#0a291f] text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <span className="material-symbols-outlined notranslate text-[18px] text-[#E5B54F] select-none" translate="no" aria-hidden="true">video_call</span>
             <span>Request Instant 1-on-1 Call</span>
           </button>
           <button
+            type="button"
             onClick={onOpenDostAi}
-            className="flex-1 md:flex-initial px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-[#113E2E] text-xs font-bold flex items-center justify-center gap-2 border border-emerald-300 shadow-xs transition-colors"
+            className="flex-1 md:flex-initial px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-[#113E2E] text-xs font-bold flex items-center justify-center gap-2 border border-emerald-300 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <span className="material-symbols-outlined notranslate text-[18px] select-none" translate="no" aria-hidden="true">chat</span>
             <span>Ask Dost AI First</span>
@@ -956,48 +794,70 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
                 <span className="material-symbols-outlined notranslate text-emerald-700 text-2xl select-none" translate="no" aria-hidden="true">support_agent</span>
                 <h3 className="font-bold text-base text-[#113E2E]">KVK Agronomist Consultation</h3>
               </div>
-              <button onClick={() => setConsultModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button
+                type="button"
+                onClick={() => setConsultModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
                 <span className="material-symbols-outlined notranslate select-none" translate="no" aria-hidden="true">close</span>
               </button>
             </div>
             <div className="space-y-3 text-xs text-slate-600">
               <p>
-                Connecting you to <strong>Dr. M. Venkat Raman</strong> (KVK {activeDistrict} Pathologist).
+                Connecting you to <strong>{kvkSpecialist.name}</strong> ({kvkSpecialist.roleLabel}) for{' '}
+                <strong>{kvkSpecialist.primaryCrop}</strong> ({formatFarmHoldingAcres(acreage)}).
               </p>
-              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 tabular-nums">
-                <p className="font-bold text-[#113E2E]">Available Hotline Options:</p>
-                <p className="mt-1">Toll-Free Kisan Call Centre: <strong>1800-180-1551</strong></p>
-                <p>Direct KVK WhatsApp Desk: <strong>+91 863 223 4811</strong></p>
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 tabular-nums space-y-1">
+                <p className="font-bold text-[#113E2E]">Live Desk Status &amp; Helpline:</p>
+                <p>
+                  Region: <strong>{location.label}</strong>
+                </p>
+                <p>
+                  Desk Status:{' '}
+                  <strong>
+                    {kvkSpecialist.isDeskOpen
+                      ? `Open Now (${formatLiveClockTime(now)})`
+                      : `Callback at 9:00 AM IST (${formatLiveClockTime(now)})`}
+                  </strong>
+                </p>
+                <p>
+                  Toll-Free Kisan Call Centre: <strong>1800-180-1551</strong>
+                </p>
               </div>
               {isAuthenticated && user ? (
                 <p className="tabular-nums">
-                  A video consultation request with your attached scan dossier (#KD-88421) has been queued. An SMS with the secure video room link will be sent to{' '}
+                  A video consultation request for <strong>{kvkSpecialist.primaryCrop}</strong> in{' '}
+                  <strong>{activeDistrict}</strong> has been queued. Confirmation will be sent to{' '}
                   <strong>{maskPhoneNumber(user.phone)}</strong> shortly.
                 </p>
               ) : (
                 <p>
-                  Sign in with your mobile number to attach your parcel history and receive an SMS link for a KVK pathologist video call.
+                  Sign in with your mobile number to attach your crop profile and receive an SMS link for a KVK pathologist video call.
                 </p>
               )}
             </div>
             <div className="pt-2 flex justify-end gap-2">
               {isAuthenticated && user ? (
                 <button
+                  type="button"
                   onClick={() => {
                     setConsultModalOpen(false);
-                    setActionNotice(`Video consult link queued for ${maskPhoneNumber(user.phone)}.`);
+                    setActionNotice(
+                      `Video consult queued with ${kvkSpecialist.roleLabel} for ${maskPhoneNumber(user.phone)}.`
+                    );
                   }}
-                  className="px-4 py-2 bg-[#113E2E] text-white rounded-xl font-bold text-xs hover:bg-[#0a291f]"
+                  className="px-4 py-2 bg-[#113E2E] text-white rounded-xl font-bold text-xs hover:bg-[#0a291f] cursor-pointer"
                 >
                   Confirm &amp; Await Call
                 </button>
               ) : (
                 <button
+                  type="button"
                   onClick={() => {
                     setConsultModalOpen(false);
                     dispatch(openAuthModal());
                   }}
-                  className="px-4 py-2 bg-[#113E2E] text-white rounded-xl font-bold text-xs hover:bg-[#0a291f]"
+                  className="px-4 py-2 bg-[#113E2E] text-white rounded-xl font-bold text-xs hover:bg-[#0a291f] cursor-pointer"
                 >
                   {t('auth.signIn')} with Mobile
                 </button>

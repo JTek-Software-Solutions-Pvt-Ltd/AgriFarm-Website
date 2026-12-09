@@ -26,7 +26,7 @@ import {
   getWelcomeSeenDate,
   markWelcomeSeenToday,
 } from '../services/welcomeApi';
-import LogoImage from '../../../assets/AppAssets/SiraHub.png';
+import LogoImage from '../../../Assets/Sira_hub.png';
 
 interface WelcomePopupModalProps {
   onOpenAiChat?: (sessionId?: string | null, welcomeMessage?: string | null) => void;
@@ -123,15 +123,25 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
   const completedKeyRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const autoPlayedSigRef = useRef<string | null>(null);
+  const gestureCleanupRef = useRef<(() => void) | null>(null);
+
+  const clearGestureListener = useCallback(() => {
+    if (gestureCleanupRef.current) {
+      gestureCleanupRef.current();
+      gestureCleanupRef.current = null;
+    }
+  }, []);
 
   const stopVoiceAudio = useCallback(() => {
+    clearGestureListener();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
     setIsAudioPlaying(false);
-  }, []);
+  }, [clearGestureListener]);
 
   const handleClose = useCallback(() => {
     stopVoiceAudio();
@@ -284,35 +294,81 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleClose]);
 
+  const playWelcomeVoice = useCallback(
+    (isAutoPlay = false) => {
+      const base64 = welcomeData?.voice?.audio_base64;
+      if (!base64) return;
+      const format =
+        (welcomeData.voice?.format || 'wav').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'wav';
+      const src = base64.startsWith('data:') ? base64 : `data:audio/${format};base64,${base64}`;
+
+      stopVoiceAudio();
+      try {
+        const audio = new Audio(src);
+        audioRef.current = audio;
+        audio.onended = () => {
+          audioRef.current = null;
+          setIsAudioPlaying(false);
+        };
+        audio.onerror = () => {
+          audioRef.current = null;
+          setIsAudioPlaying(false);
+        };
+        setIsAudioPlaying(true);
+        audio.play().catch(() => {
+          if (audioRef.current === audio) {
+            audioRef.current = null;
+          }
+          setIsAudioPlaying(false);
+
+          if (isAutoPlay) {
+            // If browser autoplay policy blocked unmuted audio prior to interaction,
+            // resume automatically on the user's first pointer or key interaction.
+            const resumeOnGesture = () => {
+              clearGestureListener();
+              if (!audioRef.current) {
+                playWelcomeVoice(false);
+              }
+            };
+            window.addEventListener('pointerdown', resumeOnGesture, { once: true, capture: true });
+            window.addEventListener('keydown', resumeOnGesture, { once: true, capture: true });
+            gestureCleanupRef.current = () => {
+              window.removeEventListener('pointerdown', resumeOnGesture, { capture: true });
+              window.removeEventListener('keydown', resumeOnGesture, { capture: true });
+            };
+          }
+        });
+      } catch {
+        setIsAudioPlaying(false);
+      }
+    },
+    [clearGestureListener, stopVoiceAudio, welcomeData]
+  );
+
+  // Auto-play voice greeting whenever the welcome modal opens with audio
+  useEffect(() => {
+    if (!isOpen) {
+      autoPlayedSigRef.current = null;
+      clearGestureListener();
+      return;
+    }
+    const base64 = welcomeData?.voice?.audio_base64;
+    if (!welcomeData?.voice?.available || !base64) return;
+
+    const sig = `${welcomeData.session_id || ''}:${welcomeData.generated_at || ''}:${base64.slice(0, 32)}`;
+    if (autoPlayedSigRef.current === sig) return;
+    autoPlayedSigRef.current = sig;
+
+    playWelcomeVoice(true);
+  }, [clearGestureListener, isOpen, playWelcomeVoice, welcomeData]);
+
   const handleToggleVoice = useCallback(() => {
     if (isAudioPlaying) {
       stopVoiceAudio();
       return;
     }
-    const base64 = welcomeData?.voice?.audio_base64;
-    if (!base64) return;
-    const format = (welcomeData.voice?.format || 'wav').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'wav';
-    const src = base64.startsWith('data:') ? base64 : `data:audio/${format};base64,${base64}`;
-    try {
-      const audio = new Audio(src);
-      audioRef.current = audio;
-      audio.onended = () => {
-        audioRef.current = null;
-        setIsAudioPlaying(false);
-      };
-      audio.onerror = () => {
-        audioRef.current = null;
-        setIsAudioPlaying(false);
-      };
-      setIsAudioPlaying(true);
-      audio.play().catch(() => {
-        audioRef.current = null;
-        setIsAudioPlaying(false);
-      });
-    } catch {
-      setIsAudioPlaying(false);
-    }
-  }, [isAudioPlaying, stopVoiceAudio, welcomeData]);
+    playWelcomeVoice(false);
+  }, [isAudioPlaying, playWelcomeVoice, stopVoiceAudio]);
 
   if (!isOpen || !welcomeData) {
     return null;
@@ -389,7 +445,9 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
             </p>
             {hasVoiceAudio && (
               <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                <span className="text-xs text-slate-500">Voice greeting available</span>
+                <span className="text-xs text-slate-500">
+                  {isAudioPlaying ? 'Playing voice greeting...' : 'Voice greeting available'}
+                </span>
                 <button
                   type="button"
                   onClick={handleToggleVoice}

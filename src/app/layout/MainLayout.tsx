@@ -6,17 +6,18 @@
 import React, { memo, useCallback, useEffect, useMemo } from 'react';
 import { ActiveTab } from '../../shared/types';
 import { LanguageSelectorModal, useTranslation } from '../../shared/i18n';
-import { NOTIFICATIONS_DATA } from '../../shared/data/mockData';
 import { Header } from '../../shared/components/Header';
 import { Sidebar } from '../../shared/components/Sidebar';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
   addCalendarTask,
+  normalizeActiveTab,
   openAiChatWithSession,
   setActiveTab,
   setAiChatOpen,
   setCustomTaskModalOpen,
   setMobileMenuOpen,
+  setPendingAuthRedirectTab,
   setReportModalOpen,
   setScanModalOpen,
 } from '../store/uiSlice';
@@ -24,11 +25,18 @@ import {
   AuthModal,
   fetchCropList,
   fetchUserProfile,
+  openAuthModal,
   selectCropOptionsUi,
   selectIsAuthenticated,
   selectProfileUi,
 } from '../../features/auth';
-import { LocationModal, WeatherSyncController } from '../../features/weather';
+import {
+  LocationModal,
+  WeatherSyncController,
+  getActiveImdWarningEntries,
+  selectWeatherAdvisoryUi,
+  selectWeatherImdUi,
+} from '../../features/weather';
 import { DostAiModal, WelcomePopupModal } from '../../features/ai-assistant';
 import { ScanCropModal } from '../../features/crop-doctor';
 import { CustomTaskModal } from '../../features/crops';
@@ -41,6 +49,7 @@ interface MainLayoutProps {
 const GlobalModals = memo(() => {
   const dispatch = useAppDispatch();
   const { language } = useTranslation();
+  const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const isAiChatOpen = useAppSelector((state) => state.ui.isAiChatOpen);
   const aiSessionId = useAppSelector((state) => state.ui.aiSessionId);
   const aiWelcomeMessage = useAppSelector((state) => state.ui.aiWelcomeMessage);
@@ -54,6 +63,20 @@ const GlobalModals = memo(() => {
     [dispatch]
   );
 
+  const handleModalNavigateTab = useCallback(
+    (tab: ActiveTab) => {
+      const normalized = normalizeActiveTab(tab) || 'home';
+      if (normalized !== 'home' && !isAuthenticated) {
+        dispatch(setAiChatOpen(false));
+        dispatch(setPendingAuthRedirectTab(normalized));
+        dispatch(openAuthModal());
+        return;
+      }
+      dispatch(setActiveTab(normalized));
+    },
+    [dispatch, isAuthenticated]
+  );
+
   return (
     <>
       <DostAiModal
@@ -61,12 +84,8 @@ const GlobalModals = memo(() => {
         initialSessionId={aiSessionId}
         welcomeMessage={aiWelcomeMessage}
         onClose={() => dispatch(setAiChatOpen(false))}
-        setActiveTab={(tab) => dispatch(setActiveTab(tab))}
+        setActiveTab={handleModalNavigateTab}
         language={language}
-        onOpenScan={() => {
-          dispatch(setAiChatOpen(false));
-          dispatch(setScanModalOpen(true));
-        }}
       />
 
       <WelcomePopupModal onOpenAiChat={handleOpenAiChatFromWelcome} />
@@ -76,7 +95,7 @@ const GlobalModals = memo(() => {
         onClose={() => dispatch(setScanModalOpen(false))}
         onDiagnosed={() => {
           dispatch(setScanModalOpen(false));
-          dispatch(setActiveTab('crop-doctor'));
+          handleModalNavigateTab('crop-doctor');
         }}
       />
 
@@ -124,8 +143,16 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
   }, [dispatch, isAuthenticated, profileLoaded, profileLoading, profileError]);
 
   const handleSetActiveTab = useCallback(
-    (tab: ActiveTab) => dispatch(setActiveTab(tab)),
-    [dispatch]
+    (tab: ActiveTab) => {
+      const normalized = normalizeActiveTab(tab) || 'home';
+      if (normalized !== 'home' && !isAuthenticated) {
+        dispatch(setPendingAuthRedirectTab(normalized));
+        dispatch(openAuthModal());
+        return;
+      }
+      dispatch(setActiveTab(normalized));
+    },
+    [dispatch, isAuthenticated]
   );
   const handleSetMobileMenuOpen = useCallback(
     (open: boolean) => dispatch(setMobileMenuOpen(open)),
@@ -133,12 +160,14 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
   );
   const handleOpenAiChat = useCallback(() => dispatch(setAiChatOpen(true)), [dispatch]);
 
-  // Unread notifications depend on auth state: hide personal alerts when logged out
+  const { advisory } = useAppSelector(selectWeatherAdvisoryUi);
+  const { warnings: imdWarnings } = useAppSelector(selectWeatherImdUi);
+
   const unreadCount = useMemo(() => {
-    return NOTIFICATIONS_DATA.filter(
-      (item) => item.isUnread && (isAuthenticated || !item.isPersonal)
-    ).length;
-  }, [isAuthenticated]);
+    const imdCount = getActiveImdWarningEntries(imdWarnings).length;
+    const advCount = advisory?.advisory?.weather_alerts?.length ?? 0;
+    return imdCount + advCount;
+  }, [advisory?.advisory?.weather_alerts?.length, imdWarnings]);
 
   return (
     <div className="min-h-screen flex flex-col font-sans bg-[#F3F6F1] text-[#1A2821] selection:bg-[#2F855A] selection:text-white antialiased">
@@ -152,7 +181,7 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
       />
 
       {/* Main Container */}
-      {activeTab === 'landing' ? (
+      {!isAuthenticated || activeTab === 'home' ? (
         <main key={isAuthenticated ? 'auth' : 'guest'} className="flex-1 w-full">
           {children}
         </main>

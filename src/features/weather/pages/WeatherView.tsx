@@ -26,11 +26,13 @@ import {
   setAdvisoryCropStage,
   setWeatherLocation,
 } from '../store/weatherSlice';
+import { useWeatherAdvisorySync } from '../hooks/useWeatherAdvisorySync';
 import { WeatherAdvisorySection } from '../components/WeatherAdvisorySection';
 import { ImdWeatherSection } from '../components/ImdWeatherSection';
 import { resolveProfileImdIds } from '../services/imdWeatherApi';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import {
+  buildChronologicalSprayWindow,
   degreesToCompass,
   describeWmoCode,
   formatCoords,
@@ -119,47 +121,7 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
     [isAuthenticated, location, user]
   );
 
-  useEffect(() => {
-    dispatch(
-      fetchWeatherAdvisory({
-        userId: rawUserId,
-        locationName: location.label,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        cropStage: advisoryCropStage,
-        language: language || 'en',
-        forecastDays: 7,
-      })
-    );
-  }, [
-    dispatch,
-    rawUserId,
-    location.label,
-    location.latitude,
-    location.longitude,
-    advisoryCropStage,
-    language,
-  ]);
-
-  useEffect(() => {
-    if (!isAuthenticated || locationSyncing) return;
-    dispatch(
-      fetchImdDistrictBundle({
-        userId: rawUserId,
-        districtId: profileDistrictId,
-        latitude: location.latitude,
-        longitude: location.longitude,
-      })
-    );
-  }, [
-    dispatch,
-    isAuthenticated,
-    locationSyncing,
-    rawUserId,
-    profileDistrictId,
-    location.latitude,
-    location.longitude,
-  ]);
+  useWeatherAdvisorySync({ includeImdDistrict: true });
 
   const handleRefreshImd = useCallback(() => {
     if (!isAuthenticated) return;
@@ -334,17 +296,11 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
         ? 20 - ((temps[temps.length - 1] - minHourlyTemp) / (maxHourlyTemp - minHourlyTemp || 1)) * 16
         : 16;
 
-    const daylightSlots = hourly.filter((h) => {
-      const hr = Number(h.time.split('T')[1]?.slice(0, 2) ?? -1);
-      return hr >= 5 && hr <= 18;
-    });
-    const optimalSprayHours = daylightSlots.filter(
-      (s) => s.wind_speed_10m <= 14 && s.precipitation_probability <= 25 && s.precipitation <= 0.1
-    );
+    const { optimalSlots: optimalSprayHours, daylightCount } = buildChronologicalSprayWindow(hourly);
 
     const sprayRatio =
-      daylightSlots.length > 0
-        ? Math.round((optimalSprayHours.length / daylightSlots.length) * 100)
+      daylightCount > 0
+        ? Math.round((optimalSprayHours.length / daylightCount) * 100)
         : 50;
 
     let sprayTitle = 'Restricted';
@@ -359,13 +315,18 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
       sprayBadge = 'Optimal';
       sprayBadgeCls = 'bg-emerald-100 text-emerald-900';
       sprayDesc = `${optimalSprayHours.length} calm daylight hours (avg wind ${avgWind} km/h). Minimal foliar drift hazard.`;
-    } else if (optimalSprayHours.length >= 1) {
+    } else if (optimalSprayHours.length >= 2) {
       sprayTitle = `${formatIsoTimeShort(optimalSprayHours[0].time)} – ${formatIsoTimeShort(
         optimalSprayHours[optimalSprayHours.length - 1].time
       )}`;
       sprayBadge = 'Caution • Narrow';
       sprayBadgeCls = 'bg-amber-100 text-amber-900';
       sprayDesc = `Limited ${optimalSprayHours.length}h spray window; monitor afternoon gust velocity.`;
+    } else if (optimalSprayHours.length === 1) {
+      sprayTitle = `Around ${formatIsoTimeShort(optimalSprayHours[0].time)}`;
+      sprayBadge = 'Caution • Narrow';
+      sprayBadgeCls = 'bg-amber-100 text-amber-900';
+      sprayDesc = 'Brief 1h calm spray window; monitor afternoon gust velocity.';
     }
 
     const threeDayRainMm = forecast

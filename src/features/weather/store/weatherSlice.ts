@@ -649,10 +649,9 @@ export function buildImdDistrictFetchKey(params: {
   latitude?: number;
   longitude?: number;
 }): string {
-  const uid = normalizeOptionalUserId(params.userId) || 'auth';
   const dist = (params.districtId || '').trim();
   if (dist) {
-    return `${uid}|id:${dist}`;
+    return `id:${dist}`;
   }
   const lat =
     typeof params.latitude === 'number' && Number.isFinite(params.latitude)
@@ -662,7 +661,7 @@ export function buildImdDistrictFetchKey(params: {
     typeof params.longitude === 'number' && Number.isFinite(params.longitude)
       ? params.longitude.toFixed(4)
       : 'na';
-  return `${uid}|coords:${lat}|${lon}`;
+  return `coords:${lat}|${lon}`;
 }
 
 /**
@@ -1032,9 +1031,16 @@ const weatherSlice = createSlice({
               latitude: u.latitude,
               longitude: u.longitude,
             }),
+            country: u.country,
+            countryId: u.countryId,
             state: u.state,
+            stateId: u.stateId,
+            stateCode: u.stateCode,
             district: u.district,
+            districtId: u.districtId,
+            districtCode: u.districtCode,
             village: u.village,
+            villageId: u.villageId,
             pincode: u.pincode,
             source: 'gps',
           };
@@ -1050,9 +1056,16 @@ const weatherSlice = createSlice({
           state.location = {
             ...state.location,
             label: nextLabel,
+            country: u.country,
+            countryId: u.countryId,
             state: u.state,
+            stateId: u.stateId,
+            stateCode: u.stateCode,
             district: u.district,
+            districtId: u.districtId,
+            districtCode: u.districtCode,
             village: u.village,
+            villageId: u.villageId,
             pincode: u.pincode,
             source: 'profile',
           };
@@ -1083,9 +1096,15 @@ const weatherSlice = createSlice({
               longitude: u.longitude,
             }),
             country: u.country,
+            countryId: u.countryId,
             state: u.state,
+            stateId: u.stateId,
+            stateCode: u.stateCode,
             district: u.district,
+            districtId: u.districtId,
+            districtCode: u.districtCode,
             village: u.village,
+            villageId: u.villageId,
             pincode: u.pincode,
             source: 'profile',
           };

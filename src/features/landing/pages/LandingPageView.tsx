@@ -3,13 +3,79 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActiveTab } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
+import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
+import {
+  PLATFORM_MODULES,
+  PlatformModuleIconName,
+} from '../../../app/config/platformModules';
+import {
+  decodeJwtPayload,
+  fetchCropList,
+  resolveNumericUserId,
+  selectAuthToken,
+  selectAuthUser,
+  selectCropOptionsUi,
+  selectIsAuthenticated,
+} from '../../auth';
+import {
+  describeWmoCode,
+  getActiveImdWarningEntries,
+  selectWeatherAdvisoryUi,
+  selectWeatherImdUi,
+  selectWeatherUi,
+} from '../../weather';
+import { useWeatherAdvisorySync } from '../../weather/hooks/useWeatherAdvisorySync';
+import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
+import { useNearestMandis } from '../../market/hooks/useNearestMandis';
+import { formatFarmHoldingAcres } from '../../../shared/utils/dateTime';
+import heroFarmerImg from '../../../Assets/images/hero_farmer_previous.jpg';
+import heroFarmlandFallbackImg from '../../../Assets/images/hero_indian_farmland_1796817621328.jpg';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
+  CloudSun,
+  LayoutDashboard,
+  MapPin,
+  MessageSquare,
+  Mic,
+  Sprout,
+  TrendingUp,
+  UserCog,
+} from 'lucide-react';
 
 interface LandingPageViewProps {
   onEnterWorkspace: (tab?: ActiveTab) => void;
   onOpenDostAi: () => void;
+}
+
+function renderModuleIcon(iconName: PlatformModuleIconName): React.ReactNode {
+  switch (iconName) {
+    case 'overview':
+      return <LayoutDashboard className="w-5 h-5" />;
+    case 'my-crops':
+      return <Sprout className="w-5 h-5" />;
+    case 'crop-calendar':
+      return <Calendar className="w-5 h-5" />;
+    case 'diseases-library':
+      return <BookOpen className="w-5 h-5" />;
+    case 'market-prices':
+      return <TrendingUp className="w-5 h-5" />;
+    case 'crop-doctor':
+      return <Activity className="w-5 h-5" />;
+    case 'weather':
+      return <CloudSun className="w-5 h-5" />;
+    case 'notifications':
+      return <MessageSquare className="w-5 h-5" />;
+    case 'profile':
+      return <UserCog className="w-5 h-5" />;
+  }
 }
 
 export const LandingPageView: React.FC<LandingPageViewProps> = ({
@@ -17,331 +83,508 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   onOpenDostAi,
 }) => {
   const { t } = useTranslation();
-  const features = [
-    {
-      tab: 'calendar' as ActiveTab,
-      icon: 'calendar_today',
-      title: 'Dynamic Crop Calendar',
-      desc: 'Stage-by-stage sowing to harvest phenology, automated fertigation timelines, and weather-adjusted tasks.',
-      color: 'bg-emerald-100 text-[#113E2E]',
-    },
-    {
-      tab: 'doctor' as ActiveTab,
-      icon: 'health_and_safety',
-      title: 'AI Crop Doctor',
-      desc: 'Instant plant disease diagnosis from leaf photos with precision dosage calculator and verified ICAR prescriptions.',
-      color: 'bg-red-100 text-red-700',
-    },
-    {
-      tab: 'weather' as ActiveTab,
-      icon: 'wb_sunny',
-      title: 'Hyperlocal Micro-Weather',
-      desc: 'Live IoT field station readings, Doppler coastal radar, 24h spray drift matrix, and severe cyclone warnings.',
-      color: 'bg-sky-100 text-sky-700',
-    },
-    {
-      tab: 'market' as ActiveTab,
-      icon: 'trending_up',
-      title: 'Real-Time Mandi Intelligence',
-      desc: 'Live AGMARKNET rates, 15-day AI price trajectory forecasts, cross-mandi freight arbitrage, and corporate buyer tenders.',
-      color: 'bg-amber-100 text-amber-800',
-    },
-    {
-      tab: 'diseases' as ActiveTab,
-      icon: 'menu_book',
-      title: '128+ Diseases & Pests Library',
-      desc: 'Comprehensive visual pathology catalog with biological, cultural, and chemical integrated pest management (IPM).',
-      color: 'bg-purple-100 text-purple-700',
-    },
-    {
-      tab: 'crops' as ActiveTab,
-      icon: 'shield',
-      title: 'Cyclone Mitigation & PMFBY',
-      desc: 'Pre-storm parcel checklists, lodging mitigation guidelines, and 1-click insurance claim evidence dossier generation.',
-      color: 'bg-teal-100 text-teal-800',
-    },
-    {
-      tab: 'overview' as ActiveTab,
-      icon: 'psychology',
-      title: 'Dost AI Agronomist',
-      desc: 'Voice & text conversational agricultural assistant speaking Telugu, Hindi, and English with regional farm expertise.',
-      color: 'bg-emerald-100 text-[#1B6F49]',
-    },
-    {
-      tab: 'notifications' as ActiveTab,
-      icon: 'notifications_active',
-      title: 'Instant Multi-Channel Alerts',
-      desc: 'Dispatched via SMS, WhatsApp, and automated IVR voice alerts for severe pest flare-ups and price spikes.',
-      color: 'bg-orange-100 text-orange-700',
-    },
-  ];
+  const dispatch = useAppDispatch();
+  const [heroSrc, setHeroSrc] = useState(heroFarmerImg);
+  const [heroImageFailed, setHeroImageFailed] = useState(false);
+
+  const isAuthenticated = useAppSelector(selectIsAuthenticated);
+  const user = useAppSelector(selectAuthUser);
+  const token = useAppSelector(selectAuthToken);
+  const { crops, cropsLoaded, cropsLoading, cropsError } = useAppSelector(selectCropOptionsUi);
+  const { location, current, forecast, loading: weatherLoading } = useAppSelector(selectWeatherUi);
+  const { advisory } = useAppSelector(selectWeatherAdvisoryUi);
+  const { warnings: imdWarnings } = useAppSelector(selectWeatherImdUi);
+
+  useEffect(() => {
+    if (!cropsLoaded && !cropsLoading && !cropsError) {
+      dispatch(fetchCropList());
+    }
+  }, [dispatch, cropsLoaded, cropsLoading, cropsError]);
+
+  useWeatherAdvisorySync({ includeImdDistrict: true });
+
+  const decodedJwt = useMemo(() => (token ? decodeJwtPayload(token) : null), [token]);
+  const resolvedAuthUserId = useMemo(() => {
+    const raw = resolveNumericUserId(user, decodedJwt);
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
+  }, [decodedJwt, user]);
+
+  const activeCropId = useMemo(() => {
+    if (isAuthenticated && user?.cropId && user.cropId > 0) return user.cropId;
+    return crops[0]?.id ?? 0;
+  }, [crops, isAuthenticated, user?.cropId]);
+
+  const activeCropName = useMemo(() => {
+    const match = crops.find((c) => c.id === activeCropId);
+    if (match) return match.label;
+    if (user?.primaryCrop) return user.primaryCrop;
+    return '';
+  }, [crops, activeCropId, user?.primaryCrop]);
+
+  const defaultState = useMemo(
+    () => (location.state || user?.state || '').trim() || undefined,
+    [location.state, user?.state]
+  );
+  const defaultDistrict = useMemo(
+    () => (location.district || user?.district || '').trim() || undefined,
+    [location.district, user?.district]
+  );
+
+  const {
+    stateId: resolvedStateId,
+    districtId: resolvedDistrictId,
+    resolving: resolvingLocationIds,
+  } = useResolvedLocationIds({
+    stateName: defaultState,
+    districtName: defaultDistrict,
+    explicitStateId: location.stateId ?? (!location.state ? user?.stateId : undefined),
+    explicitDistrictId: location.districtId ?? (!location.district ? user?.districtId : undefined),
+  });
+
+  const { mandis: nearestMandis, loading: mandisLoading } = useNearestMandis({
+    userId: resolvedAuthUserId ?? 3,
+    cropId: activeCropId,
+    stateId: resolvedStateId,
+    districtId: resolvedDistrictId,
+    enabled: activeCropId > 0,
+    waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
+  });
+
+  const topMandi = nearestMandis[0] ?? null;
+  const activeImdWarnings = useMemo(() => getActiveImdWarningEntries(imdWarnings), [imdWarnings]);
+  const topWeatherAlert = advisory?.advisory?.weather_alerts?.[0] ?? null;
+  const advisoryAlertsCount = advisory?.advisory?.weather_alerts?.length ?? 0;
+  const totalLiveAlerts = activeImdWarnings.length + advisoryAlertsCount;
+
+  const activeDistrict = useMemo(
+    () => defaultDistrict || location.label.split(',')[0].trim() || 'Regional',
+    [defaultDistrict, location.label]
+  );
+
+  const currentWmo = useMemo(
+    () => (current ? describeWmoCode(current.weather_code, current.is_day) : null),
+    [current]
+  );
+
+  const next48Rain = useMemo(
+    () =>
+      Math.round(
+        forecast.slice(0, 2).reduce((sum, item) => sum + item.precipitation_sum, 0) * 10
+      ) / 10,
+    [forecast]
+  );
+
+  const isRiskElevated = Boolean(
+    activeImdWarnings.length > 0 ||
+      topWeatherAlert ||
+      (current &&
+        (current.relative_humidity_2m >= 75 ||
+          current.wind_gusts_10m >= 30 ||
+          current.rain > 0))
+  );
+
+  const getModuleLiveMeta = useMemo(() => {
+    return (id: ActiveTab): string | null => {
+      switch (id) {
+        case 'overview':
+          return location.label;
+        case 'my-crops':
+          if (activeCropName) return activeCropName;
+          return crops.length > 0 ? `${crops.length} crops synced` : null;
+        case 'market-prices':
+          if (topMandi) {
+            const unit = topMandi.price_unit === 'Quintal' ? 'Qtl' : topMandi.price_unit;
+            return `₹${topMandi.modal_price.toLocaleString('en-IN')}/${unit} · ${topMandi.mandi_name}`;
+          }
+          return mandisLoading ? 'Syncing rates...' : null;
+        case 'weather':
+          if (current) {
+            return `${Math.round(current.temperature_2m)}°C · ${currentWmo?.label || 'Live'} · ${location.label}`;
+          }
+          return weatherLoading ? 'Syncing telemetry...' : location.label;
+        case 'notifications':
+          return totalLiveAlerts > 0
+            ? `${totalLiveAlerts} active ${totalLiveAlerts === 1 ? 'advisory' : 'advisories'}`
+            : `Monitoring ${location.label}`;
+        case 'profile':
+          return isAuthenticated && user
+            ? `${user.name} · ${user.district || user.state || 'Verified'}`
+            : 'Farmer account & plot sync';
+        default:
+          return null;
+      }
+    };
+  }, [
+    activeCropName,
+    crops.length,
+    current,
+    currentWmo?.label,
+    isAuthenticated,
+    location.label,
+    mandisLoading,
+    topMandi,
+    totalLiveAlerts,
+    user,
+    weatherLoading,
+  ]);
 
   return (
     <div className="flex-1 w-full bg-[#F3F6F1]">
-      {/* Hero Section */}
-      <section className="relative pt-8 pb-16 lg:pt-14 lg:pb-20 overflow-hidden">
+      {/* Hero Section: Real-Time Regional Overview */}
+      <section className="pt-8 pb-12 lg:pt-12 lg:pb-16">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
-            {/* Left Column: Hero Text */}
-            <div className="lg:col-span-6 space-y-6 text-left">
-              {/* Badge */}
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-100/80 border border-emerald-300 text-[#113E2E] text-xs font-bold tracking-wide shadow-xs">
-                <span className="w-2 h-2 rounded-full bg-[#1B6F49] animate-pulse"></span>
-                <span>AI-Powered • Farmer Focused • Sustainable</span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
+            {/* Left Column: Core Proposition & Actions */}
+            <div className="lg:col-span-6 flex flex-col justify-center space-y-6 text-left">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600">
+                <span className="font-semibold text-[#175638]">India Agricultural Workspace</span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-[#175638]" />
+                  <span>{location.label}</span>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{PLATFORM_MODULES.length} Workspace Modules</span>
               </div>
 
-              {/* Main Heading */}
-              <h1 className="text-4xl sm:text-5xl lg:text-6xl font-serif font-bold text-[#113E2E] tracking-tight leading-[1.12]">
+              <h1 className="text-4xl sm:text-5xl font-serif font-bold text-[#113E2E] tracking-tight leading-[1.12] [text-wrap:balance]">
                 {t('landing.heroTitle')}
               </h1>
 
-              {/* Subtitle */}
-              <p className="text-base sm:text-lg text-slate-700 leading-relaxed max-w-xl">
+              <p className="text-base text-slate-700 leading-relaxed max-w-xl">
                 {t('landing.heroSub')}
               </p>
 
-              {/* Primary Actions */}
-              <div className="flex flex-wrap items-center gap-4 pt-2">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
+                  type="button"
                   onClick={() => onEnterWorkspace('overview')}
-                  className="inline-flex items-center gap-2 bg-[#113E2E] hover:bg-[#0a291f] text-white text-base font-bold px-7 py-3.5 rounded-xl shadow-md hover:shadow-lg transition duration-200 group"
+                  className="inline-flex items-center gap-2 bg-[#113E2E] hover:bg-[#0a291f] text-white text-sm font-semibold px-6 py-3 rounded-xl transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <span>{t('landing.launchWorkspace')}</span>
-                  <span className="material-symbols-outlined notranslate text-lg group-hover:translate-x-1 transition-transform select-none" translate="no" aria-hidden="true">
-                    arrow_forward
-                  </span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
+                  type="button"
                   onClick={onOpenDostAi}
-                  className="inline-flex items-center gap-2 bg-white hover:bg-slate-50 text-[#113E2E] border border-slate-300 font-bold px-6 py-3.5 rounded-xl shadow-xs transition"
+                  className="inline-flex items-center gap-2 bg-white hover:bg-slate-50 text-[#113E2E] border border-[#dce7de] font-semibold text-sm px-5 py-3 rounded-xl transition cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <span className="material-symbols-outlined notranslate text-emerald-700 select-none" translate="no" aria-hidden="true">chat</span>
+                  <Mic className="w-4 h-4 text-[#175638]" />
                   <span>{t('landing.askDostAiDemo')}</span>
                 </button>
               </div>
-
-              {/* Social Proof */}
-              <div className="pt-4 flex flex-col sm:flex-row sm:items-center gap-4">
-                <div className="flex -space-x-2">
-                  <div className="w-10 h-10 rounded-full border-2 border-white bg-amber-200 flex items-center justify-center font-bold text-xs text-amber-900 shadow-xs">KR</div>
-                  <div className="w-10 h-10 rounded-full border-2 border-white bg-emerald-200 flex items-center justify-center font-bold text-xs text-emerald-900 shadow-xs">SD</div>
-                  <div className="w-10 h-10 rounded-full border-2 border-white bg-sky-200 flex items-center justify-center font-bold text-xs text-sky-900 shadow-xs">BS</div>
-                </div>
-                <div className="text-xs sm:text-sm text-slate-600">
-                  <div className="flex items-center gap-1 font-bold text-slate-900">
-                    <span className="text-amber-500">★★★★★</span>
-                    <span className="ml-1">4.8 / 5 Rating</span>
-                  </div>
-                  <p className="text-slate-500 font-medium">Trusted by <strong className="text-[#113E2E]">50,000+</strong> farmers across India</p>
-                </div>
-              </div>
             </div>
 
-            {/* Right Column: Hero Visual with Badges */}
-            <div className="lg:col-span-6 relative flex justify-center lg:justify-end">
-              <div className="absolute w-80 h-80 sm:w-96 sm:h-96 bg-emerald-300/30 rounded-full filter blur-3xl -z-10 top-1/2 -translate-y-1/2"></div>
-              <div className="relative w-full max-w-md lg:max-w-lg">
-                {/* Farmer Illustration Card */}
-                <div className="relative rounded-3xl overflow-hidden bg-gradient-to-b from-emerald-100 to-white border-4 border-white shadow-xl p-3">
-                  <div className="relative w-full h-[440px] rounded-2xl overflow-hidden bg-emerald-950 flex flex-col justify-end">
+            {/* Right Column: Farmer Showcase Card Matching Reference Frame with 100% Live Data */}
+            <div className="lg:col-span-6 flex items-center justify-center py-6 sm:py-8 px-2 sm:px-6">
+              <div className="relative w-full max-w-md lg:max-w-[500px] bg-white rounded-[28px] p-3 border-[4px] border-[#d3f5df] shadow-xl">
+                <div className="rounded-[20px] overflow-hidden bg-[#062319]">
+                  {!heroImageFailed ? (
                     <img
-                      src="https://lh3.googleusercontent.com/aida-public/AB6AXuDvs_Ck9apokSW9sH-_cTAw2quhxPj_bF6BUelLIGzTC_REowwXIGHAGqt4kk-ALjCatxpMKbbkvO9mAQ3_mFg3hl1GyOQKqLz8JZRYF4dBZ8hM7qak2Gy-8WZ9m1vh9ES_LPbNhddNs81882GUzIUtRMvRaguwH6wg2ZuiNIb7EjeNE01VqXSdVidfNq2ojdF25G81GfAfxBuBpEn796hWQt4zl0sGaUr3kLI7betI_XAAOymU8BtA"
-                      alt="Indian farmer checking crop diagnostics"
-                      className="w-full h-full object-cover"
+                      src={heroSrc}
+                      alt={`Indian farmer monitoring field telemetry in ${activeDistrict}`}
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (heroSrc !== heroFarmlandFallbackImg) {
+                          setHeroSrc(heroFarmlandFallbackImg);
+                        } else {
+                          setHeroImageFailed(true);
+                        }
+                      }}
+                      className="w-full h-[280px] sm:h-[325px] object-cover object-top block"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent"></div>
-                    <div className="relative p-5 text-white">
-                      <p className="text-sm font-bold text-emerald-300">Real-Time Agronomic Advisory</p>
-                      <p className="text-xs text-slate-200">Krishna Rao checking live cyclone mitigation directives in Guntur</p>
-                    </div>
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="w-full h-[280px] sm:h-[325px] bg-gradient-to-br from-[#175638] via-[#113E2E] to-[#062319]"
+                    />
+                  )}
+
+                  {/* Dark Emerald Bottom Caption Strip */}
+                  <div className="bg-[#062319] px-5 pt-4 pb-12 sm:pb-11">
+                    <p className="text-sm font-bold text-[#34d399]">
+                      Real-Time Agronomic Advisory
+                    </p>
+                    <p className="text-xs text-slate-200 mt-1 line-clamp-1">
+                      {advisory?.advisory?.summary ||
+                        advisory?.advisory?.weather_summary ||
+                        `Live crop, weather & mandi directives in ${activeDistrict}`}
+                    </p>
                   </div>
                 </div>
 
-                {/* Floating Badge 1: Crop Health */}
-                <div className="absolute -top-3 -left-4 sm:-left-8 bg-white/95 backdrop-blur-md p-3.5 rounded-2xl shadow-lg border border-emerald-100 flex items-start gap-3 max-w-[240px]">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center shrink-0 text-[#113E2E]">
-                    <span className="material-symbols-outlined notranslate text-lg select-none" translate="no" aria-hidden="true">check_circle</span>
-                  </div>
-                  <div>
+                {/* Floating Box 1 (Top-Left): Live Weather & Crop Status */}
+                <button
+                  type="button"
+                  onClick={() => onEnterWorkspace('weather')}
+                  className="absolute -top-5 -left-2 sm:-left-7 bg-white rounded-2xl p-3 sm:p-3.5 shadow-lg border border-[#d8efe0] flex items-center gap-3 text-left max-w-[255px] sm:max-w-[285px] hover:border-[#175638]/50 transition cursor-pointer z-20"
+                >
+                  <span className="w-9 h-9 rounded-xl bg-[#e6f6ec] text-[#115e3b] flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-900">98% Healthy</span>
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                      <span
+                        className="text-xs sm:text-sm font-bold text-[#113E2E] truncate tabular-nums notranslate"
+                        translate="no"
+                      >
+                        {current
+                          ? `${Math.round(current.temperature_2m * 10) / 10}°C · ${
+                              currentWmo?.label || 'Live'
+                            }`
+                          : weatherLoading
+                            ? 'Syncing Weather...'
+                            : activeCropName || 'Live Telemetry'}
+                      </span>
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Basmati Paddy Plot 2 • Optimal Growth</p>
+                    <p className="text-[11px] text-slate-600 truncate mt-0.5 tabular-nums">
+                      {activeCropName
+                        ? `${activeCropName}${
+                            user?.holding ? ` · ${formatFarmHoldingAcres(user.holding)}` : ''
+                          } · ${activeDistrict}`
+                        : `${location.label}${
+                            current ? ` · RH ${current.relative_humidity_2m}%` : ''
+                          }`}
+                    </p>
                   </div>
-                </div>
+                </button>
 
-                {/* Floating Badge 2: Pest Warning */}
-                <div className="absolute top-1/2 -right-4 sm:-right-8 -translate-y-1/2 bg-white/95 backdrop-blur-md p-3.5 rounded-2xl shadow-lg border border-red-100 flex items-start gap-3 max-w-[240px]">
-                  <div className="w-8 h-8 rounded-lg bg-red-100 flex items-center justify-center shrink-0 text-red-600">
-                    <span className="material-symbols-outlined notranslate text-lg select-none" translate="no" aria-hidden="true">warning</span>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold text-red-900">Pest Risk Warning</span>
-                    <p className="text-[11px] text-slate-600 mt-0.5">High humidity detected. Spray preventive bio-agent.</p>
-                  </div>
-                </div>
-
-                {/* Floating Badge 3: Mandi Price Alert */}
-                <div className="absolute -bottom-4 left-6 bg-white/95 backdrop-blur-md p-3.5 rounded-2xl shadow-lg border border-amber-100 flex items-start gap-3 max-w-[260px]">
-                  <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center shrink-0 text-amber-800">
-                    <span className="material-symbols-outlined notranslate text-lg select-none" translate="no" aria-hidden="true">trending_up</span>
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-xs font-bold text-slate-900">Mandi Price Alert</span>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1 rounded">+₹140/qtl</span>
+                {/* Floating Box 2 (Mid-Right): Real Weather / Risk Warning */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onEnterWorkspace(totalLiveAlerts > 0 ? 'notifications' : 'weather')
+                  }
+                  className="flex absolute top-[42%] right-0 sm:-right-7 bg-white rounded-2xl p-3 sm:p-3.5 shadow-lg border border-slate-100 items-start gap-2.5 sm:gap-3 text-left max-w-[215px] sm:max-w-[265px] hover:border-[#175638]/40 transition cursor-pointer z-20"
+                >
+                  <span
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                      isRiskElevated
+                        ? 'bg-red-50 text-red-600'
+                        : 'bg-[#e6f6ec] text-[#115e3b]'
+                    }`}
+                  >
+                    {isRiskElevated ? (
+                      <AlertTriangle className="w-5 h-5" />
+                    ) : (
+                      <CloudSun className="w-5 h-5" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div
+                      className={`text-xs font-bold truncate ${
+                        isRiskElevated ? 'text-red-800' : 'text-[#113E2E]'
+                      }`}
+                    >
+                      {activeImdWarnings.length > 0
+                        ? `IMD Alert · ${activeImdWarnings[0].dayLabel}`
+                        : topWeatherAlert
+                          ? topWeatherAlert.type.replace(/_/g, ' ')
+                          : current && current.relative_humidity_2m >= 75
+                            ? 'High Humidity Risk'
+                            : 'Field Weather Outlook'}
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Chana Dal spiked to ₹6,920 in Nagpur</p>
+                    <p className="text-[11px] text-slate-600 leading-snug mt-0.5 line-clamp-2">
+                      {activeImdWarnings.length > 0
+                        ? `${activeImdWarnings[0].label}${
+                            activeImdWarnings[0].district
+                              ? ` · ${activeImdWarnings[0].district}`
+                              : ''
+                          }`
+                        : topWeatherAlert
+                          ? topWeatherAlert.farmer_action || topWeatherAlert.description
+                          : current
+                            ? `RH ${current.relative_humidity_2m}% · Wind ${Math.round(
+                                current.wind_speed_10m
+                              )} km/h · 48h rain ${next48Rain} mm`
+                            : `Monitoring alerts across ${activeDistrict}`}
+                    </p>
                   </div>
-                </div>
+                </button>
+
+                {/* Floating Box 3 (Bottom-Left): Live Nearest Mandi Rate */}
+                <button
+                  type="button"
+                  onClick={() => onEnterWorkspace('market-prices')}
+                  className="absolute -bottom-5 -left-2 sm:-left-6 bg-white rounded-2xl p-3 sm:p-3.5 shadow-lg border border-[#f5ecd4] flex items-center gap-3 text-left max-w-[275px] sm:max-w-[315px] hover:border-amber-300 transition cursor-pointer z-20"
+                >
+                  <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                    <TrendingUp className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-[#113E2E] truncate">
+                        {topMandi
+                          ? topMandi.crop_name || activeCropName || 'Nearest Mandi'
+                          : 'Mandi Price Live'}
+                      </span>
+                      <span
+                        className="bg-[#e6f6ec] text-[#115e3b] px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums shrink-0 notranslate"
+                        translate="no"
+                      >
+                        {topMandi
+                          ? `₹${topMandi.modal_price.toLocaleString('en-IN')}/${
+                              topMandi.price_unit === 'Quintal' ? 'qtl' : topMandi.price_unit
+                            }`
+                          : mandisLoading
+                            ? 'Syncing...'
+                            : 'Compare'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 truncate mt-0.5">
+                      {topMandi
+                        ? `${topMandi.mandi_name} · ${topMandi.district_name}${
+                            topMandi.market_date ? ` (${topMandi.market_date})` : ''
+                          }`
+                        : `Live APMC rates near ${activeDistrict}`}
+                    </p>
+                  </div>
+                </button>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 8 Feature Showcase Grid */}
-      <section className="py-16 bg-white border-y border-[#DFEBDE]">
+      {/* Dynamic Workspace Modules Showcase (automatically reflects PLATFORM_MODULES registry) */}
+      <section className="py-12 bg-white border-y border-[#dce7de]">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-3xl mx-auto mb-12">
-            <span className="text-xs font-bold text-[#113E2E] uppercase tracking-wider bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-              Full Spectrum Agronomy
-            </span>
-            <h2 className="text-3xl sm:text-4xl font-serif font-bold text-[#113E2E] mt-3">
+          <div className="max-w-3xl mb-10 space-y-2">
+            <div className="text-xs font-semibold text-[#175638]">
+              Workspace Architecture · {PLATFORM_MODULES.length} Integrated Modules
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#113E2E] [text-wrap:balance]">
               {t('landing.featuresHeading')}
             </h2>
-            <p className="text-sm sm:text-base text-slate-600 mt-2">
-              {t('landing.featuresSub')}
-            </p>
+            <p className="text-sm text-slate-600">{t('landing.featuresSub')}</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {features.map((feat, idx) => (
-              <div
-                key={idx}
-                onClick={() => onEnterWorkspace(feat.tab)}
-                className="bg-[#F8FAF7] border border-[#DFEBDE] rounded-2xl p-6 hover:bg-white hover:border-emerald-300 hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
-              >
-                <div>
-                  <div className={`w-12 h-12 rounded-xl flex items-center justify-center mb-4 ${feat.color} group-hover:scale-105 transition-transform`}>
-                    <span className="material-symbols-outlined notranslate text-2xl select-none" translate="no" aria-hidden="true">{feat.icon}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {PLATFORM_MODULES.map((mod) => {
+              const liveMeta = getModuleLiveMeta(mod.id);
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => onEnterWorkspace(mod.id)}
+                  className="bg-[#F8FAF7] border border-[#dce7de] rounded-2xl p-5 hover:bg-white hover:border-[#175638]/50 transition text-left cursor-pointer group flex flex-col justify-between space-y-4"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="font-medium text-[#175638]">{mod.category}</span>
+                      <span className="w-8 h-8 rounded-xl bg-white border border-[#dce7de] text-[#113E2E] flex items-center justify-center shrink-0">
+                        {renderModuleIcon(mod.iconName)}
+                      </span>
+                    </div>
+                    <h3 className="font-bold text-base text-[#113E2E]">
+                      {t(mod.translationKey)}
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">{mod.summary}</p>
                   </div>
-                  <h3 className="font-bold text-base text-slate-900 group-hover:text-[#113E2E] transition-colors">
-                    {feat.title}
-                  </h3>
-                  <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                    {feat.desc}
-                  </p>
+
+                  <div className="pt-3 border-t border-slate-200/70 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-500 truncate tabular-nums">
+                      {liveMeta || mod.ctaLabel}
+                    </span>
+                    <span className="font-semibold text-[#113E2E] group-hover:text-[#175638] inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                      <span>{mod.ctaLabel}</span>
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+
+            {/* Live AI Assistant Module Card */}
+            <button
+              type="button"
+              onClick={onOpenDostAi}
+              className="bg-[#F2F8F4] border border-[#cbe2d1] rounded-2xl p-5 hover:bg-white hover:border-[#175638]/50 transition text-left cursor-pointer group flex flex-col justify-between space-y-4"
+            >
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                  <span className="font-medium text-[#175638]">Conversational AI</span>
+                  <span className="w-8 h-8 rounded-xl bg-[#113E2E] text-[#E5B54F] flex items-center justify-center shrink-0">
+                    <Mic className="w-5 h-5" />
+                  </span>
                 </div>
-                <div className="mt-5 pt-3 border-t border-slate-200/60 flex items-center gap-1 text-xs font-bold text-[#113E2E] group-hover:text-emerald-700">
-                  <span>Open Tool</span>
-                  <span className="material-symbols-outlined notranslate text-sm group-hover:translate-x-1 transition-transform select-none" translate="no" aria-hidden="true">arrow_forward</span>
-                </div>
+                <h3 className="font-bold text-base text-[#113E2E]">Dost AI Voice &amp; Chat</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Multilingual agricultural assistant with automatic voice language detection for Telugu, Hindi, and English.
+                </p>
               </div>
-            ))}
+
+              <div className="pt-3 border-t border-[#d8e9dc] flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-600 truncate">Auto language detection</span>
+                <span className="font-semibold text-[#113E2E] inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                  <span>{t('nav.startChat')}</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                </span>
+              </div>
+            </button>
           </div>
         </div>
       </section>
 
-      {/* Impact Numbers */}
-      <section className="py-16 bg-[#113E2E] text-white">
+      {/* Live Real-Data Telemetry Strip (Replaces static impact counters) */}
+      <section className="py-12 bg-[#113E2E] text-white">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-8 text-center">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-8">
             <div className="space-y-1">
-              <p className="text-3xl sm:text-5xl font-bold font-serif text-[#E5B54F]">50,000+</p>
-              <p className="text-xs sm:text-sm text-emerald-200 font-medium">Registered Farmers</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-3xl sm:text-5xl font-bold font-serif text-[#E5B54F]">18+</p>
-              <p className="text-xs sm:text-sm text-emerald-200 font-medium">Agro-Climatic Zones</p>
+              <p className="text-3xl sm:text-4xl font-bold font-serif text-[#E5B54F] tabular-nums">
+                {PLATFORM_MODULES.length}
+              </p>
+              <p className="text-xs text-emerald-100 font-medium">Active Workspace Modules</p>
             </div>
             <div className="space-y-1">
-              <p className="text-3xl sm:text-5xl font-bold font-serif text-[#E5B54F]">25%</p>
-              <p className="text-xs sm:text-sm text-emerald-200 font-medium">Avg Chemical Cost Saved</p>
+              <p className="text-3xl sm:text-4xl font-bold font-serif text-[#E5B54F] tabular-nums">
+                {cropsLoaded ? crops.length : cropsLoading ? '...' : '—'}
+              </p>
+              <p className="text-xs text-emerald-100 font-medium">Synced Directory Crops</p>
             </div>
             <div className="space-y-1">
-              <p className="text-3xl sm:text-5xl font-bold font-serif text-[#E5B54F]">₹18 Cr+</p>
-              <p className="text-xs sm:text-sm text-emerald-200 font-medium">Direct Farmer Profit Growth</p>
+              <p className="text-3xl sm:text-4xl font-bold font-serif text-[#E5B54F] tabular-nums notranslate" translate="no">
+                {current ? `${Math.round(current.temperature_2m)}°C` : '--°C'}
+              </p>
+              <p className="text-xs text-emerald-100 font-medium truncate">
+                Live Temp · {location.label}
+              </p>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Farmer Stories */}
-      <section className="py-16 max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center max-w-2xl mx-auto mb-12">
-          <span className="text-xs font-bold text-[#113E2E] uppercase tracking-wider bg-emerald-100/70 px-3 py-1 rounded-full">
-            Farmer Testimonials
-          </span>
-          <h2 className="text-3xl font-serif font-bold text-[#113E2E] mt-3">
-            Voices from the Field
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] space-y-4">
-            <div className="flex items-center gap-1 text-amber-500 text-sm">★★★★★</div>
-            <p className="text-xs text-slate-700 italic leading-relaxed">
-              "During the last cyclone warning, the SiraHub checklist helped us dig runoff trenches in Plot A 12 hours before heavy rains. We saved 4.5 acres of Basmati from waterlogged lodging."
-            </p>
-            <div className="pt-2 border-t border-slate-100 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-emerald-100 text-[#113E2E] font-bold flex items-center justify-center text-xs">KR</div>
-              <div>
-                <p className="text-xs font-bold text-slate-900">Krishna Rao</p>
-                <p className="text-[11px] text-slate-500">Guntur, Andhra Pradesh (Paddy &amp; Chilli)</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] space-y-4">
-            <div className="flex items-center gap-1 text-amber-500 text-sm">★★★★★</div>
-            <p className="text-xs text-slate-700 italic leading-relaxed">
-              "The Mandi Arbitrage comparison showed me Nagpur was offering ₹6,920/qtl for Chana while local APMC was at ₹6,480. Even after freight, I earned ₹38,000 more on 10 tonnes."
-            </p>
-            <div className="pt-2 border-t border-slate-100 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-900 font-bold flex items-center justify-center text-xs">SP</div>
-              <div>
-                <p className="text-xs font-bold text-slate-900">Suresh Patil</p>
-                <p className="text-[11px] text-slate-500">Nashik, Maharashtra (Pulses &amp; Onion)</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] space-y-4">
-            <div className="flex items-center gap-1 text-amber-500 text-sm">★★★★★</div>
-            <p className="text-xs text-slate-700 italic leading-relaxed">
-              "Scanning diseased leaves with Crop Doctor diagnosed Yellow Stem Borer in minutes and gave me exact chlorantraniliprole dosage. No guesswork or overpaying at private agro stores."
-            </p>
-            <div className="pt-2 border-t border-slate-100 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-sky-100 text-sky-900 font-bold flex items-center justify-center text-xs">BS</div>
-              <div>
-                <p className="text-xs font-bold text-slate-900">Balwinder Singh</p>
-                <p className="text-[11px] text-slate-500">Ludhiana, Punjab (Wheat &amp; Mustard)</p>
-              </div>
+            <div className="space-y-1">
+              <p className="text-3xl sm:text-4xl font-bold font-serif text-[#E5B54F] tabular-nums notranslate" translate="no">
+                {topMandi
+                  ? `₹${topMandi.modal_price.toLocaleString('en-IN')}`
+                  : `${totalLiveAlerts}`}
+              </p>
+              <p className="text-xs text-emerald-100 font-medium truncate">
+                {topMandi
+                  ? `${topMandi.crop_name || activeCropName} / ${topMandi.price_unit === 'Quintal' ? 'Qtl' : topMandi.price_unit} (${topMandi.mandi_name})`
+                  : 'Active Field Advisories'}
+              </p>
             </div>
           </div>
         </div>
       </section>
 
       {/* Bottom CTA */}
-      <section className="py-14 bg-gradient-to-r from-[#113E2E] to-[#1B6F49] text-white">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-5">
-          <h2 className="text-3xl sm:text-4xl font-serif font-bold text-white">
-            {t('landing.ctaHeading')}
-          </h2>
-          <p className="text-sm sm:text-base text-emerald-100 max-w-xl mx-auto">
-            {t('landing.ctaSub')}
-          </p>
-          <div className="pt-2 flex justify-center">
-            <button
-              onClick={() => onEnterWorkspace('overview')}
-              className="px-8 py-4 rounded-xl bg-[#E5B54F] hover:bg-[#d8a53a] text-[#113E2E] font-bold text-base shadow-lg transition-transform hover:scale-105 flex items-center gap-2"
-            >
-              <span>{t('landing.enterWorkspace')}</span>
-              <span className="material-symbols-outlined notranslate text-lg select-none" translate="no" aria-hidden="true">agriculture</span>
-            </button>
+      <section className="py-12 bg-white border-t border-[#dce7de]">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="space-y-1.5 text-center md:text-left">
+            <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#113E2E]">
+              {t('landing.ctaHeading')}
+            </h2>
+            <p className="text-sm text-slate-600 max-w-xl">{t('landing.ctaSub')}</p>
           </div>
+          <button
+            type="button"
+            onClick={() => onEnterWorkspace('overview')}
+            className="px-6 py-3.5 rounded-xl bg-[#113E2E] hover:bg-[#0a291f] text-white font-semibold text-sm transition cursor-pointer inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <span>{t('landing.enterWorkspace')}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
         </div>
       </section>
     </div>

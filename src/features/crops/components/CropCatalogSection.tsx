@@ -17,6 +17,7 @@ import {
 interface CropCatalogSectionProps {
   onNavigateTab?: (tab: ActiveTab) => void;
   initialLimit?: number;
+  id?: string;
 }
 
 type AlphaRange = 'all' | 'a-d' | 'e-l' | 'm-p' | 'q-z';
@@ -46,7 +47,7 @@ function matchesAlphaRange(name: string, range: AlphaRange): boolean {
 }
 
 export const CropCatalogSection: React.FC<CropCatalogSectionProps> = memo(
-  ({ onNavigateTab, initialLimit = 18 }) => {
+  ({ onNavigateTab, initialLimit = 18, id }) => {
     const dispatch = useAppDispatch();
     const isAuthenticated = useAppSelector(selectIsAuthenticated);
     const user = useAppSelector(selectAuthUser);
@@ -101,7 +102,7 @@ export const CropCatalogSection: React.FC<CropCatalogSectionProps> = memo(
       filteredCrops.length > initialLimit;
 
     return (
-      <section className="bg-white rounded-2xl p-5 border border-[#e5ebe7] shadow-xs space-y-4">
+      <section id={id} className="scroll-mt-24 bg-white rounded-2xl p-5 border border-[#e5ebe7] shadow-xs space-y-4">
         {/* Section Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">

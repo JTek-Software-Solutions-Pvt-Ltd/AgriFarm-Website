@@ -3,13 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { memo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { ActiveTab } from '../types';
-import { PUBLIC_PLATFORM_ASSETS } from '../data/mockData';
 import { useTranslation } from '../i18n';
 import { useAppSelector } from '../../app/store/hooks';
-import { selectCalendarTasks } from '../../app/store/uiSlice';
-import { selectAuthUser, selectIsAuthenticated } from '../../features/auth';
+import {
+  isPlatformModuleActive,
+  PLATFORM_MODULES,
+  PlatformModuleIconName,
+} from '../../app/config/platformModules';
+import { selectIsAuthenticated } from '../../features/auth';
 import { selectWeatherUi } from '../../features/weather';
 import {
   LayoutDashboard,
@@ -33,6 +36,29 @@ interface SidebarProps {
   unreadCount?: number;
 }
 
+function renderModuleIcon(iconName: PlatformModuleIconName): React.ReactNode {
+  switch (iconName) {
+    case 'overview':
+      return <LayoutDashboard className="w-[18px] h-[18px]" />;
+    case 'my-crops':
+      return <Sprout className="w-[18px] h-[18px]" />;
+    case 'crop-calendar':
+      return <Calendar className="w-[18px] h-[18px]" />;
+    case 'diseases-library':
+      return <BookOpen className="w-[18px] h-[18px]" />;
+    case 'market-prices':
+      return <TrendingUp className="w-[18px] h-[18px]" />;
+    case 'crop-doctor':
+      return <Activity className="w-[18px] h-[18px]" />;
+    case 'weather':
+      return <CloudSun className="w-[18px] h-[18px]" />;
+    case 'notifications':
+      return <MessageSquare className="w-[18px] h-[18px]" />;
+    case 'profile':
+      return <UserCog className="w-[18px] h-[18px]" />;
+  }
+}
+
 export const Sidebar: React.FC<SidebarProps> = memo(({
   activeTab,
   setActiveTab,
@@ -43,85 +69,49 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
 }) => {
   const { t } = useTranslation();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
-  const user = useAppSelector(selectAuthUser);
   const { current, forecast } = useAppSelector(selectWeatherUi);
-  const calendarTasks = useAppSelector(selectCalendarTasks);
 
-  const pendingTaskCount = calendarTasks.filter((task) => !task.isCompleted).length;
   const isSevereWeather = Boolean(
     (current && (current.weather_code >= 95 || current.wind_gusts_10m >= 40 || current.rain >= 15)) ||
       forecast.some((d) => d.precipitation_sum >= 30 || d.wind_speed_10m_max >= 38)
   );
 
-  const navItems: {
-    id: ActiveTab;
-    label: string;
-    icon: React.ReactNode;
-    badge?: string;
-  }[] = [
-    {
-      id: 'overview',
-      label: t('nav.overview'),
-      icon: <LayoutDashboard className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'my-crops',
-      label: t('nav.myCrops'),
-      icon: <Sprout className="w-[18px] h-[18px]" />,
-      badge: isSevereWeather ? 'Weather Alert' : undefined,
-    },
-    {
-      id: 'crop-calendar',
-      label: t('nav.cropCalendar'),
-      icon: <Calendar className="w-[18px] h-[18px]" />,
-      badge:
-        isAuthenticated && pendingTaskCount > 0
-          ? `${pendingTaskCount} ${pendingTaskCount === 1 ? 'Task' : 'Tasks'}`
-          : undefined,
-    },
-    {
-      id: 'diseases-library',
-      label: t('nav.diseasesLibrary'),
-      icon: <BookOpen className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'market-prices',
-      label: t('nav.marketPrices'),
-      icon: <TrendingUp className="w-[18px] h-[18px]" />,
-      badge: t('nav.liveBadge'),
-    },
-    {
-      id: 'crop-doctor',
-      label: t('nav.cropDoctor'),
-      icon: <Activity className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'weather',
-      label: t('nav.weather'),
-      icon: <CloudSun className="w-[18px] h-[18px]" />,
-      badge: isSevereWeather
-        ? 'Severe Alert'
-        : current
-          ? `${Math.round(current.temperature_2m)}°C`
-          : t('nav.liveBadge'),
-    },
-    {
-      id: 'notifications',
-      label: t('nav.notifications'),
-      icon: <MessageSquare className="w-[18px] h-[18px]" />,
-      badge: unreadCount > 0 ? `${unreadCount} ${t('common.unread')}` : undefined,
-    },
-    {
-      id: 'profile',
-      label: t('nav.profile'),
-      icon: <UserCog className="w-[18px] h-[18px]" />,
-    },
-    {
-      id: 'landing',
+  const navItems = useMemo(() => {
+    const items = PLATFORM_MODULES.map((mod) => {
+      let badge: string | undefined;
+      if (mod.id === 'my-crops' && isSevereWeather) {
+        badge = 'Weather Alert';
+      } else if (mod.id === 'market-prices') {
+        badge = t('nav.liveBadge');
+      } else if (mod.id === 'weather') {
+        badge = isSevereWeather
+          ? 'Severe Alert'
+          : current
+            ? `${Math.round(current.temperature_2m)}°C`
+            : t('nav.liveBadge');
+      } else if (mod.id === 'notifications' && unreadCount > 0) {
+        badge = `${unreadCount} ${t('common.unread')}`;
+      }
+
+      return {
+        id: mod.id as ActiveTab,
+        label: t(mod.translationKey),
+        icon: renderModuleIcon(mod.iconName),
+        badge,
+        isActive: isPlatformModuleActive(mod, activeTab),
+      };
+    });
+
+    items.unshift({
+      id: 'home',
       label: t('nav.platformOverview'),
       icon: <Sparkles className="w-[18px] h-[18px] text-[#e5b54f]" />,
-    },
-  ];
+      badge: undefined,
+      isActive: activeTab === 'home',
+    });
+
+    return items;
+  }, [activeTab, current, isSevereWeather, t, unreadCount]);
 
   const handleNavClick = (id: ActiveTab) => {
     setActiveTab(id);
@@ -152,45 +142,39 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
             </span>
             <nav key={isAuthenticated ? 'auth' : 'guest'} className="space-y-1">
               {navItems.map((item) => {
-                const isActive =
-                  activeTab === item.id ||
-                  ((item.id === 'my-crops' || item.id === 'crops') &&
-                    (activeTab === 'my-crops' || activeTab === 'crops')) ||
-                  ((item.id === 'crop-calendar' || item.id === 'calendar') &&
-                    (activeTab === 'crop-calendar' || activeTab === 'calendar')) ||
-                  ((item.id === 'diseases-library' || item.id === 'diseases') &&
-                    (activeTab === 'diseases-library' || activeTab === 'diseases')) ||
-                  ((item.id === 'market-prices' || item.id === 'market') &&
-                    (activeTab === 'market-prices' || activeTab === 'market')) ||
-                  ((item.id === 'crop-doctor' || item.id === 'doctor') &&
-                    (activeTab === 'crop-doctor' || activeTab === 'doctor'));
+                const isAlert = Boolean(
+                  item.badge &&
+                    (item.badge.includes('Alert') ||
+                      item.badge.includes('अलर्ट') ||
+                      item.badge.includes('హెచ్చరిక'))
+                );
                 return (
                   <button
                     key={item.id}
                     onClick={() => handleNavClick(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all text-left ${
-                      isActive
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all text-left cursor-pointer ${
+                      item.isActive
                         ? 'bg-[#175638] text-white shadow-sm'
                         : 'text-slate-600 hover:text-[#113e2e] hover:bg-white'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <span className={isActive ? 'text-emerald-300' : 'text-slate-400'}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={item.isActive ? 'text-emerald-300' : 'text-slate-400'}>
                         {item.icon}
                       </span>
-                      <span>{item.label}</span>
+                      <span className="truncate">{item.label}</span>
                     </div>
 
                     {item.badge && (
                       <span
-                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                          item.badge.includes('Alert') ||
-                          item.badge.includes('अलर्ट') ||
-                          item.badge.includes('హెచ్చరిక')
-                            ? 'bg-rose-100 text-rose-700 font-extrabold'
-                            : isActive
-                            ? 'bg-white/20 text-white'
-                            : 'bg-emerald-100 text-emerald-800'
+                        className={`text-[10px] font-semibold tabular-nums shrink-0 ${
+                          isAlert
+                            ? item.isActive
+                              ? 'text-rose-200'
+                              : 'text-rose-700'
+                            : item.isActive
+                              ? 'text-emerald-200'
+                              : 'text-[#175638]'
                         }`}
                       >
                         {item.badge}
@@ -216,42 +200,10 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                 onOpenAiChat();
                 setMobileMenuOpen(false);
               }}
-              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#144232] hover:text-[#0b241b] hover:underline"
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#144232] hover:text-[#0b241b] hover:underline cursor-pointer"
             >
               {t('nav.startChat')} <span>→</span>
             </button>
-          </div>
-
-          {/* Sidebar Decorative Card */}
-          <div className="pt-4 border-t border-slate-200/60 text-center">
-            <div className="w-7 h-7 mx-auto mb-1.5 text-[#1b6f49] opacity-80">
-              <svg className="w-full h-full fill-current" viewBox="0 0 24 24">
-                <path d="M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66l.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z"></path>
-              </svg>
-            </div>
-            <p className="text-[10px] font-bold text-[#113e2e] leading-snug">
-              {t('nav.quote1')}
-              <br />
-              {t('nav.quote2')}
-              <br />
-              <span className="text-[#2f855a]">{t('nav.quote3')}</span>
-            </p>
-            <div className="mt-3 rounded-xl overflow-hidden shadow-inner h-24 border border-[#bcd3c3] relative">
-              <img
-                alt="Scenic green terraced landscape"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-                src={user?.landscape || PUBLIC_PLATFORM_ASSETS.landscape}
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent flex items-end p-2">
-                <span
-                  key={isAuthenticated ? 'auth-loc' : 'guest-loc'}
-                  className="text-[9px] font-bold text-white tracking-wide"
-                >
-                  {isAuthenticated && user ? user.location : 'Andhra & Telangana Basin'}
-                </span>
-              </div>
-            </div>
           </div>
         </div>
       </aside>

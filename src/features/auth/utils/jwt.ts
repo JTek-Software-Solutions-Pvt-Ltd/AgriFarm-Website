@@ -141,6 +141,23 @@ export function getStoredUser(): UserProfile | null {
         ? parsed.avatar.trim()
         : '';
 
+    const rawHolding = parsed.farm_holding ?? parsed.farmHolding ?? parsed.holding;
+    const normalizedHolding =
+      rawHolding !== undefined && rawHolding !== null && String(rawHolding).trim() !== ''
+        ? String(rawHolding).trim()
+        : '';
+
+    const rawStateCode = parsed.stateCode ?? parsed.state_code;
+    const stateCode =
+      rawStateCode !== undefined && rawStateCode !== null && String(rawStateCode).trim() !== ''
+        ? String(rawStateCode).trim()
+        : undefined;
+    const rawDistrictCode = parsed.districtCode ?? parsed.district_code;
+    const districtCode =
+      rawDistrictCode !== undefined && rawDistrictCode !== null && String(rawDistrictCode).trim() !== ''
+        ? String(rawDistrictCode).trim()
+        : undefined;
+
     return {
       ...parsed,
       ...(rawId ? { rawId } : {}),
@@ -149,12 +166,15 @@ export function getStoredUser(): UserProfile | null {
       ...(imdStationId ? { imdStationId } : {}),
       ...(Number.isFinite(parsedCropId) && parsedCropId > 0 ? { cropId: parsedCropId } : {}),
       ...(Number.isFinite(parsedStateId) && parsedStateId > 0 ? { stateId: parsedStateId } : {}),
+      ...(stateCode ? { stateCode } : {}),
       ...(Number.isFinite(parsedDistrictId) && parsedDistrictId > 0
         ? { districtId: parsedDistrictId }
         : {}),
+      ...(districtCode ? { districtCode } : {}),
       ...(primaryCrop ? { primaryCrop } : {}),
       ...(Number.isFinite(parsedLat) ? { latitude: parsedLat } : {}),
       ...(Number.isFinite(parsedLng) ? { longitude: parsedLng } : {}),
+      holding: normalizedHolding,
       avatar: sanitizedAvatar,
       station,
     };

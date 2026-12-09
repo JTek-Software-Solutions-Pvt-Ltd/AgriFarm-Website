@@ -10,12 +10,19 @@ import {
   normalizeActiveTab,
   persistActiveTab,
   readTabFromUrl,
+  selectPendingAuthRedirectTab,
   setActiveTab,
   setAiChatOpen,
   setCustomTaskModalOpen,
+  setPendingAuthRedirectTab,
   setReportModalOpen,
   setScanModalOpen,
 } from '../store/uiSlice';
+import {
+  openAuthModal,
+  selectAuthModalUi,
+  selectIsAuthenticated,
+} from '../../features/auth';
 
 import { OverviewView } from '../../features/overview';
 import { MyCropsView, CropCalendarView } from '../../features/crops';
@@ -30,31 +37,70 @@ import { ProfileView } from '../../features/auth';
 export const AppRoutes: React.FC = memo(() => {
   const dispatch = useAppDispatch();
   const activeTab = useAppSelector((state) => state.ui.activeTab);
+  const isAuthenticated = useAppSelector(selectIsAuthenticated);
+  const { isAuthModalOpen } = useAppSelector(selectAuthModalUi);
+  const pendingAuthRedirectTab = useAppSelector(selectPendingAuthRedirectTab);
 
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
+
+  // Enforce login gate: unauthenticated users stay on Home ('home')
+  useEffect(() => {
+    if (!isAuthenticated && activeTab !== 'home') {
+      dispatch(setActiveTab('home'));
+    }
+  }, [activeTab, dispatch, isAuthenticated]);
+
+  // Complete queued workspace navigation immediately after user logs in
+  useEffect(() => {
+    if (isAuthenticated && pendingAuthRedirectTab) {
+      const dest = pendingAuthRedirectTab;
+      dispatch(setPendingAuthRedirectTab(null));
+      dispatch(setActiveTab(dest));
+    }
+  }, [dispatch, isAuthenticated, pendingAuthRedirectTab]);
+
+  // Clear queued workspace redirect if user closes login modal without authenticating
+  useEffect(() => {
+    if (!isAuthModalOpen && !isAuthenticated && pendingAuthRedirectTab) {
+      dispatch(setPendingAuthRedirectTab(null));
+    }
+  }, [dispatch, isAuthModalOpen, isAuthenticated, pendingAuthRedirectTab]);
 
   // Sync URL hash and storage whenever activeTab updates
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const targetTab = normalizeActiveTab(activeTab) || 'overview';
+    const rawTarget = normalizeActiveTab(activeTab) || 'home';
+    const targetTab = isAuthenticated ? rawTarget : 'home';
     const expectedHash = `#/${targetTab}`;
     const currentHashTab = normalizeActiveTab(window.location.hash);
 
-    if (!window.location.hash) {
+    if (!window.location.hash || (!isAuthenticated && currentHashTab !== targetTab)) {
       window.history.replaceState(null, '', expectedHash);
     } else if (currentHashTab !== targetTab) {
       window.history.pushState(null, '', expectedHash);
     }
     persistActiveTab(targetTab);
-  }, [activeTab]);
+  }, [activeTab, isAuthenticated]);
 
   // Listen for browser Back/Forward and manual URL hash edits
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const syncFromUrl = () => {
       const nextTab = readTabFromUrl();
-      if (nextTab && nextTab !== activeTabRef.current) {
+      if (!nextTab) return;
+      if (!isAuthenticatedRef.current && nextTab !== 'home') {
+        dispatch(setPendingAuthRedirectTab(nextTab));
+        dispatch(openAuthModal());
+        window.history.replaceState(null, '', '#/home');
+        if (activeTabRef.current !== 'home') {
+          dispatch(setActiveTab('home'));
+        }
+        return;
+      }
+      if (nextTab !== activeTabRef.current) {
         dispatch(setActiveTab(nextTab));
       }
     };
@@ -66,13 +112,26 @@ export const AppRoutes: React.FC = memo(() => {
     };
   }, [dispatch]);
 
+  const navigateWithAuthGate = useCallback(
+    (tab: ActiveTab) => {
+      const normalized = normalizeActiveTab(tab) || 'home';
+      if (normalized !== 'home' && !isAuthenticated) {
+        dispatch(setPendingAuthRedirectTab(normalized));
+        dispatch(openAuthModal());
+        return;
+      }
+      dispatch(setActiveTab(normalized));
+    },
+    [dispatch, isAuthenticated]
+  );
+
   const handleNavigateTab = useCallback(
-    (tab: ActiveTab) => dispatch(setActiveTab(tab)),
-    [dispatch]
+    (tab: ActiveTab) => navigateWithAuthGate(tab),
+    [navigateWithAuthGate]
   );
   const handleEnterWorkspace = useCallback(
-    (tab?: ActiveTab) => dispatch(setActiveTab(tab || 'overview')),
-    [dispatch]
+    (tab?: ActiveTab) => navigateWithAuthGate(tab || 'overview'),
+    [navigateWithAuthGate]
   );
   const handleOpenDostAi = useCallback(() => dispatch(setAiChatOpen(true)), [dispatch]);
   const handleOpenScanCrop = useCallback(() => dispatch(setScanModalOpen(true)), [dispatch]);
@@ -84,6 +143,15 @@ export const AppRoutes: React.FC = memo(() => {
     () => dispatch(setCustomTaskModalOpen(true)),
     [dispatch]
   );
+
+  if (!isAuthenticated) {
+    return (
+      <LandingPageView
+        onEnterWorkspace={handleEnterWorkspace}
+        onOpenDostAi={handleOpenDostAi}
+      />
+    );
+  }
 
   switch (activeTab) {
     case 'overview':
@@ -159,21 +227,12 @@ export const AppRoutes: React.FC = memo(() => {
     case 'profile':
       return <ProfileView onNavigateTab={handleNavigateTab} />;
 
-    case 'landing':
+    case 'home':
+    default:
       return (
         <LandingPageView
           onEnterWorkspace={handleEnterWorkspace}
           onOpenDostAi={handleOpenDostAi}
-        />
-      );
-
-    default:
-      return (
-        <OverviewView
-          onNavigateTab={handleNavigateTab}
-          onOpenDostAi={handleOpenDostAi}
-          onOpenScanCrop={handleOpenScanCrop}
-          onOpenReportOutbreak={handleOpenReportOutbreak}
         />
       );
   }

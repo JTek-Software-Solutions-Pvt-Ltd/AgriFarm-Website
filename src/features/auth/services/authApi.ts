@@ -5,11 +5,10 @@
 
 import {
   CountryOption,
-  CropOptionItem,
   RegisterRequestPayload,
   UserProfile,
 } from '../../../shared/types';
-import { PUBLIC_PLATFORM_ASSETS, USER_PROFILE } from '../../../shared/data/mockData';
+import { PUBLIC_PLATFORM_ASSETS } from '../../../shared/data/mockData';
 import { API_BASE_URL, DEFAULT_API_HEADERS } from '../../../shared/config/api';
 import { JwtPayload } from '../utils/jwt';
 
@@ -74,15 +73,6 @@ export const COUNTRY_OPTIONS: CountryOption[] = [
   { iso: 'BT', name: 'Bhutan', dialCode: '+975', minDigits: 8, maxDigits: 8 },
 ];
 
-export const REGISTRATION_CROP_OPTIONS: CropOptionItem[] = [
-  { id: 1, label: 'Rice / Basmati Paddy' },
-  { id: 2, label: 'Chilli (Sannam / Teja)' },
-  { id: 3, label: 'Maize (Hybrid Corn)' },
-  { id: 4, label: 'Groundnut' },
-  { id: 5, label: 'Cotton' },
-  { id: 6, label: 'Wheat / Pulses' },
-];
-
 export function findCountryByIso(iso?: string | null): CountryOption {
   if (!iso) return COUNTRY_OPTIONS[0];
   const upper = iso.trim().toUpperCase();
@@ -93,6 +83,11 @@ export function findCountryByName(name?: string | null): CountryOption | undefin
   if (!name) return undefined;
   const lower = name.trim().toLowerCase();
   return COUNTRY_OPTIONS.find((c) => c.name.toLowerCase() === lower);
+}
+
+export function resolveCountryId(name?: string | null): number | undefined {
+  if (!name || name.trim().toLowerCase() === 'india') return 1;
+  return undefined;
 }
 
 /**
@@ -319,6 +314,19 @@ export function mapApiUserToProfile(
     parseOptionalCropId(apiObj.crop_id) ?? parseOptionalCropId(registerFallback?.crop_id);
   const stateId = parseOptionalCropId(apiObj.state_id ?? apiObj.stateId);
   const districtId = parseOptionalCropId(apiObj.district_id ?? apiObj.districtId);
+  const villageId = parseOptionalCropId(apiObj.village_id ?? apiObj.villageId);
+  const rawStateCode = apiObj.state_code ?? apiObj.stateCode;
+  const stateCode =
+    rawStateCode !== undefined && rawStateCode !== null && String(rawStateCode).trim() !== ''
+      ? String(rawStateCode).trim()
+      : undefined;
+  const rawDistrictCode = apiObj.district_code ?? apiObj.districtCode;
+  const districtCode =
+    rawDistrictCode !== undefined &&
+    rawDistrictCode !== null &&
+    String(rawDistrictCode).trim() !== ''
+      ? String(rawDistrictCode).trim()
+      : undefined;
   const primaryCrop =
     typeof apiObj.primary_crop === 'string' && apiObj.primary_crop.trim()
       ? apiObj.primary_crop.trim()
@@ -336,9 +344,7 @@ export function mapApiUserToProfile(
   const location =
     locationParts.length > 0
       ? locationParts.join(', ')
-      : country && country !== 'India'
-        ? country
-        : USER_PROFILE.location;
+      : country || 'India';
   const stationCity = village || district || state || country || 'India';
   const formattedPhone = formatPhoneForDisplay(rawMobile, detectedCountry.iso);
   const nationalDigits = extractNationalDigits(rawMobile, detectedCountry.iso);
@@ -386,6 +392,59 @@ export function mapApiUserToProfile(
       ? String(imdStationRaw).trim()
       : undefined;
 
+  const parseIsoDateOnly = (val: unknown): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    if (!trimmed) return undefined;
+    const m = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+    return m ? m[1] : trimmed;
+  };
+  const parseOptStr = (val: unknown): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    return trimmed || undefined;
+  };
+  const primaryFarming =
+    Array.isArray(apiObj.farming_details) && apiObj.farming_details.length > 0
+      ? apiObj.farming_details[0]
+      : null;
+
+  const countryId = parseOptionalCropId(apiObj.country_id ?? apiObj.countryId) ?? resolveCountryId(country);
+  const cropVariety = parseOptStr(apiObj.crop_variety ?? primaryFarming?.crop_variety);
+  const cultivationStartDate = parseIsoDateOnly(
+    apiObj.cultivation_start_date ?? primaryFarming?.cultivation_start_date
+  );
+  const expectedHarvestDate = parseIsoDateOnly(
+    apiObj.expected_harvest_date ?? primaryFarming?.expected_harvest_date
+  );
+  const farmingType = parseOptStr(apiObj.farming_type ?? primaryFarming?.farming_type);
+  const irrigationMethod = parseOptStr(
+    apiObj.irrigation_method ?? primaryFarming?.irrigation_method
+  );
+  const soilType = parseOptStr(apiObj.soil_type ?? primaryFarming?.soil_type);
+  const sowingMethod = parseOptStr(apiObj.sowing_method ?? primaryFarming?.sowing_method);
+  const waterSource = parseOptStr(apiObj.water_source ?? primaryFarming?.water_source);
+  const farmingDetailsId = parseOptionalCropId(
+    apiObj.farming_details_id ?? primaryFarming?.id
+  );
+  const farmingCropId = parseOptionalCropId(
+    apiObj.farming_crop_id ?? primaryFarming?.crop_id
+  );
+  const farmingCrop = parseOptStr(apiObj.farming_crop ?? primaryFarming?.crop_name);
+
+  const rawFarmHolding =
+    apiObj.farm_holding ??
+    apiObj.farmHolding ??
+    apiObj.holding ??
+    primaryFarming?.farm_holding ??
+    registerFallback?.farm_holding;
+  const farmHolding =
+    rawFarmHolding !== undefined &&
+    rawFarmHolding !== null &&
+    String(rawFarmHolding).trim() !== ''
+      ? String(rawFarmHolding).trim()
+      : '';
+
   return {
     id: `farmer-${rawIdStr}`,
     rawId: rawIdStr,
@@ -394,17 +453,32 @@ export function mapApiUserToProfile(
     email: email || undefined,
     role: apiObj.role || 'Farmer account',
     farmerPartner: apiObj.farmerPartner || 'Farmer Partner',
-    holding: apiObj.holding || USER_PROFILE.holding,
+    holding: farmHolding,
     location,
     country,
+    ...(countryId ? { countryId } : {}),
     state: state || undefined,
     ...(stateId ? { stateId } : {}),
+    ...(stateCode ? { stateCode } : {}),
     district: district || undefined,
     ...(districtId ? { districtId } : {}),
+    ...(districtCode ? { districtCode } : {}),
     village: village || undefined,
+    ...(villageId ? { villageId } : {}),
     pincode: pincode || undefined,
     cropId,
     ...(primaryCrop ? { primaryCrop } : {}),
+    ...(cropVariety ? { cropVariety } : {}),
+    ...(cultivationStartDate ? { cultivationStartDate } : {}),
+    ...(expectedHarvestDate ? { expectedHarvestDate } : {}),
+    ...(farmingType ? { farmingType } : {}),
+    ...(irrigationMethod ? { irrigationMethod } : {}),
+    ...(soilType ? { soilType } : {}),
+    ...(sowingMethod ? { sowingMethod } : {}),
+    ...(waterSource ? { waterSource } : {}),
+    ...(farmingDetailsId ? { farmingDetailsId } : {}),
+    ...(farmingCropId ? { farmingCropId } : {}),
+    ...(farmingCrop ? { farmingCrop } : {}),
     ...(hasCoords ? { latitude: latCandidate, longitude: lngCandidate } : {}),
     ...(imdDistrictId ? { imdDistrictId } : {}),
     ...(cityForecastStationCode ? { cityForecastStationCode } : {}),
@@ -414,14 +488,14 @@ export function mapApiUserToProfile(
       apiObj.kisanId ||
       (apiObj.user_id || apiObj.id
         ? `KD-${String(apiObj.user_id ?? apiObj.id).padStart(6, '0')}`
-        : USER_PROFILE.kisanId),
-    pmfbyPolicy: apiObj.pmfbyPolicy || USER_PROFILE.pmfbyPolicy,
-    insuredSum: apiObj.insuredSum || USER_PROFILE.insuredSum,
-    linkedBankMask: apiObj.linkedBankMask || USER_PROFILE.linkedBankMask,
+        : ''),
+    pmfbyPolicy: apiObj.pmfbyPolicy || '',
+    insuredSum: apiObj.insuredSum || '',
+    linkedBankMask: apiObj.linkedBankMask || '',
     registeredParcelsCount:
       typeof apiObj.registeredParcelsCount === 'number'
         ? apiObj.registeredParcelsCount
-        : USER_PROFILE.registeredParcelsCount,
+        : 0,
     avatar: avatarCandidate,
     landscape: apiObj.landscape || PUBLIC_PLATFORM_ASSETS.landscape,
   };

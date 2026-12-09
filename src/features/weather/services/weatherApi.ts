@@ -17,6 +17,10 @@ import {
   DEFAULT_API_HEADERS,
   getAiApiBaseUrl,
 } from '../../../shared/config/api';
+import {
+  INDIA_ONLY_ERROR_MESSAGE,
+  isLocationInIndia,
+} from '../../../shared/services/geolocation';
 
 export const WEATHER_ENDPOINTS = {
   CURRENT: '/api/weather/current',
@@ -47,75 +51,6 @@ export const DEFAULT_WEATHER_LOCATION: WeatherLocation = {
   pincode: '500001',
   source: 'default',
 };
-
-export const QUICK_AG_HUBS: WeatherLocation[] = [
-  {
-    latitude: 17.385,
-    longitude: 78.4867,
-    label: 'Hyderabad, Telangana',
-    country: 'India',
-    state: 'Telangana',
-    district: 'Hyderabad',
-    village: 'Hyderabad',
-    pincode: '500001',
-    source: 'manual',
-  },
-  {
-    latitude: 16.3067,
-    longitude: 80.4365,
-    label: 'Guntur, Andhra Pradesh',
-    country: 'India',
-    state: 'Andhra Pradesh',
-    district: 'Guntur',
-    village: 'Guntur',
-    pincode: '522001',
-    source: 'manual',
-  },
-  {
-    latitude: 16.5062,
-    longitude: 80.648,
-    label: 'Vijayawada, Andhra Pradesh',
-    country: 'India',
-    state: 'Andhra Pradesh',
-    district: 'NTR',
-    village: 'Vijayawada',
-    pincode: '520001',
-    source: 'manual',
-  },
-  {
-    latitude: 17.9689,
-    longitude: 79.5941,
-    label: 'Warangal, Telangana',
-    country: 'India',
-    state: 'Telangana',
-    district: 'Warangal',
-    village: 'Warangal',
-    pincode: '506002',
-    source: 'manual',
-  },
-  {
-    latitude: 18.4386,
-    longitude: 79.1288,
-    label: 'Karimnagar, Telangana',
-    country: 'India',
-    state: 'Telangana',
-    district: 'Karimnagar',
-    village: 'Karimnagar',
-    pincode: '505001',
-    source: 'manual',
-  },
-  {
-    latitude: 17.6868,
-    longitude: 83.2185,
-    label: 'Visakhapatnam, Andhra Pradesh',
-    country: 'India',
-    state: 'Andhra Pradesh',
-    district: 'Visakhapatnam',
-    village: 'Visakhapatnam',
-    pincode: '530001',
-    source: 'manual',
-  },
-];
 
 export function formatLocationLabel(parts: {
   village?: string;
@@ -273,6 +208,83 @@ export function formatIsoTimeShort(isoStr?: string): string {
   return `${String(h12).padStart(2, '0')}:${mStr.slice(0, 2)} ${ampm}`;
 }
 
+/**
+ * Selects a chronological contiguous calm daylight spray window on a single calendar day
+ * so start time never wraps past end time across multi-day hourly arrays.
+ */
+export function buildChronologicalSprayWindow<
+  T extends {
+    time: string;
+    wind_speed_10m: number;
+    precipitation_probability: number;
+    precipitation: number;
+  },
+>(hourly: T[]): { optimalSlots: T[]; daylightCount: number } {
+  const daylight = hourly
+    .filter((slot) => {
+      const hour = Number(slot.time.split('T')[1]?.slice(0, 2) ?? -1);
+      return hour >= 5 && hour <= 18;
+    })
+    .slice()
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  if (daylight.length === 0) {
+    return { optimalSlots: [], daylightCount: 0 };
+  }
+
+  const dates = Array.from(
+    new Set(daylight.map((s) => s.time.split('T')[0]).filter(Boolean))
+  );
+
+  let fallbackSameDay: T[] = [];
+  let fallbackDaylightCount = 0;
+
+  for (const dateKey of dates) {
+    const daySlots = daylight.filter((s) => s.time.split('T')[0] === dateKey);
+    const calm = daySlots.filter(
+      (s) =>
+        s.wind_speed_10m <= 14 &&
+        s.precipitation_probability <= 25 &&
+        s.precipitation <= 0.1
+    );
+
+    if (calm.length === 0) {
+      if (fallbackDaylightCount === 0) fallbackDaylightCount = daySlots.length;
+      continue;
+    }
+
+    // Extract longest contiguous chronological run within this same calendar day
+    const runs: T[][] = [];
+    for (const slot of calm) {
+      const hr = Number(slot.time.split('T')[1]?.slice(0, 2) ?? -1);
+      const currentRun = runs[runs.length - 1];
+      if (!currentRun) {
+        runs.push([slot]);
+      } else {
+        const prevHr = Number(
+          currentRun[currentRun.length - 1].time.split('T')[1]?.slice(0, 2) ?? -1
+        );
+        if (hr - prevHr <= 2 && hr > prevHr) {
+          currentRun.push(slot);
+        } else {
+          runs.push([slot]);
+        }
+      }
+    }
+
+    const bestRun = runs.reduce((best, run) => (run.length > best.length ? run : best), runs[0]);
+    if (bestRun.length >= 2) {
+      return { optimalSlots: bestRun, daylightCount: daySlots.length };
+    }
+    if (fallbackSameDay.length === 0) {
+      fallbackSameDay = bestRun;
+      fallbackDaylightCount = daySlots.length;
+    }
+  }
+
+  return { optimalSlots: fallbackSameDay, daylightCount: fallbackDaylightCount };
+}
+
 export function formatForecastDate(isoDate: string, idx: number): { day: string; date: string } {
   const parsed = new Date(`${isoDate}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) {
@@ -303,6 +315,7 @@ export async function reverseGeocodeCoordinates(
   let village = '';
   let pincode = '';
   let country = '';
+  let countryCode = '';
 
   try {
     const res = await fetch(
@@ -335,12 +348,13 @@ export async function reverseGeocodeCoordinates(
       ).trim();
       pincode = String(addr.postcode || '').replace(/\s+/g, '').trim();
       country = String(addr.country || '').trim();
+      countryCode = String(addr.country_code || '').trim();
     }
   } catch {
     // Fall through to secondary reverse geocoder
   }
 
-  if (!state && !district && !village) {
+  if (!state && !district && !village && !country && !countryCode) {
     try {
       const bdcRes = await fetch(
         `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
@@ -364,22 +378,34 @@ export async function reverseGeocodeCoordinates(
         village = String(bdc?.city || bdc?.locality || '').trim();
         pincode = String(bdc?.postcode || '').replace(/\s+/g, '').trim();
         country = String(bdc?.countryName || '').trim();
+        countryCode = String(bdc?.countryCode || '').trim();
       }
     } catch {
       // Coordinate fallback below
     }
   }
 
+  if (
+    !isLocationInIndia({
+      country,
+      countryCode,
+      latitude,
+      longitude,
+    })
+  ) {
+    throw new Error(INDIA_ONLY_ERROR_MESSAGE);
+  }
+
   const label = formatLocationLabel({
     village,
     district,
     state,
-    country,
+    country: country || 'India',
     latitude,
     longitude,
   });
 
-  return { state, district, village, pincode, country, label };
+  return { state, district, village, pincode, country: country || 'India', label };
 }
 
 export async function searchLocationsByQuery(query: string): Promise<WeatherLocation[]> {
@@ -398,12 +424,23 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
   const items = await res.json();
   if (!Array.isArray(items)) return [];
 
-  return items
+  const mapped = items
     .map((item: any): WeatherLocation | null => {
       const lat = Number(item?.lat);
       const lon = Number(item?.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
       const addr = item?.address || {};
+      if (
+        !isLocationInIndia({
+          country: addr.country,
+          countryCode: addr.country_code,
+          latitude: lat,
+          longitude: lon,
+        })
+      ) {
+        return null;
+      }
+
       const state = String(addr.state || addr.region || '').trim();
       const district = String(
         addr.state_district || addr.county || addr.district || addr.city_district || ''
@@ -425,7 +462,7 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
         village,
         district,
         state,
-        country: addr.country,
+        country: addr.country || 'India',
         latitude: lat,
         longitude: lon,
       });
@@ -434,7 +471,7 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
         latitude: Number(lat.toFixed(4)),
         longitude: Number(lon.toFixed(4)),
         label,
-        country: typeof addr.country === 'string' && addr.country.trim() ? addr.country.trim() : undefined,
+        country: 'India',
         state: state || undefined,
         district: district || undefined,
         village: village || undefined,
@@ -443,6 +480,12 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
       };
     })
     .filter((v): v is WeatherLocation => v !== null);
+
+  if (items.length > 0 && mapped.length === 0) {
+    throw new Error(INDIA_ONLY_ERROR_MESSAGE);
+  }
+
+  return mapped;
 }
 
 export async function geocodeAddressText(addressQuery: string): Promise<WeatherLocation | null> {

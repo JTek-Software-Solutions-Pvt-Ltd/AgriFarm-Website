@@ -270,3 +270,171 @@ export function buildDynamicCalendarTasks(baseDate: Date = new Date()): Calendar
     },
   ];
 }
+
+/**
+ * Strips all non-digit characters, optionally capping length.
+ */
+export function sanitizeDigitsInput(raw: string, maxLength?: number): string {
+  const digits = raw.replace(/\D/g, '');
+  return typeof maxLength === 'number' && maxLength > 0 ? digits.slice(0, maxLength) : digits;
+}
+
+/**
+ * Strips non-numeric text from mobile/telephone inputs while allowing an optional leading '+'.
+ */
+export function sanitizeMobileTelInput(raw: string, maxLength = 15): string {
+  const trimmed = raw.trimStart();
+  const hasLeadingPlus = trimmed.startsWith('+');
+  const digits = raw.replace(/\D/g, '');
+  const result = hasLeadingPlus ? `+${digits}` : digits;
+  return result.slice(0, maxLength);
+}
+
+/**
+ * Strips non-numeric text from farm holding / decimal input, keeping digits and at most one decimal dot.
+ */
+export function sanitizeFarmHoldingInput(raw: string): string {
+  const cleaned = raw.replace(/[^\d.]/g, '');
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx === -1) return cleaned;
+  return `${cleaned.slice(0, dotIdx + 1)}${cleaned.slice(dotIdx + 1).replace(/\./g, '')}`;
+}
+
+export function getLocalTodayIso(baseDate: Date = new Date()): string {
+  return toIsoDateKey(baseDate);
+}
+
+export function getLocalCurrentTimeHHMM(baseDate: Date = new Date()): string {
+  const h = String(baseDate.getHours()).padStart(2, '0');
+  const m = String(baseDate.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+export function formatTime24To12(hhmm: string): string {
+  const parts = hhmm.split(':');
+  if (parts.length < 2) return hhmm;
+  const h24 = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!Number.isFinite(h24) || !Number.isFinite(m)) return hhmm;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+export function validateFromToDateRange(options: {
+  fromDate: string;
+  toDate: string;
+  allowPastFrom?: boolean;
+  now?: Date;
+  fromLabel?: string;
+  toLabel?: string;
+}): string | null {
+  const {
+    fromDate,
+    toDate,
+    allowPastFrom = false,
+    now = new Date(),
+    fromLabel = 'From date',
+    toLabel = 'To date',
+  } = options;
+  const todayIso = getLocalTodayIso(now);
+
+  if (!allowPastFrom && fromDate && fromDate < todayIso) {
+    return `${fromLabel} must be today or a future date.`;
+  }
+  if (toDate && toDate < todayIso) {
+    return `${toLabel} must be today or a future date.`;
+  }
+  if (fromDate && toDate && toDate < fromDate) {
+    return `${toLabel} cannot be earlier than ${fromLabel}.`;
+  }
+  return null;
+}
+
+export function validateScheduledDateTimeRange(options: {
+  date: string;
+  fromTime?: string;
+  toTime?: string;
+  now?: Date;
+}): string | null {
+  const { date, fromTime = '', toTime = '', now = new Date() } = options;
+  const todayIso = getLocalTodayIso(now);
+  const nowHHMM = getLocalCurrentTimeHHMM(now);
+
+  if (!date) {
+    return 'Please select a valid date.';
+  }
+  if (date < todayIso) {
+    return 'Date must be today or a future date.';
+  }
+  if (date === todayIso) {
+    if (fromTime && fromTime < nowHHMM) {
+      return 'From time must be the current time or a future time.';
+    }
+    if (toTime && toTime < nowHHMM) {
+      return 'To time must be the current time or a future time.';
+    }
+  }
+  if (fromTime && toTime && toTime < fromTime) {
+    return 'To time cannot be earlier than From time.';
+  }
+  return null;
+}
+
+/**
+ * Normalizes a numeric farm holding string/number and displays it with "Acres".
+ */
+export function formatFarmHoldingAcres(raw?: string | number | null): string {
+  if (raw === null || raw === undefined) return '';
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+  const withoutUnit = trimmed.replace(/\s*(acres?|ac)\s*$/i, '').trim();
+  if (!withoutUnit) return '';
+  return `${withoutUnit} Acres`;
+}
+
+function parseMandiDateValue(raw?: string | null): Date | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+
+  const dmy = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const dt = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const ymd = /^(\d{4})[-/](\d{2})[-/](\d{2})/.exec(trimmed);
+  if (ymd) {
+    const dt = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const fallback = new Date(trimmed);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+}
+
+export function formatMandiMarketDate(raw?: string | null): string {
+  const parsed = parseMandiDateValue(raw);
+  if (!parsed) return (raw || '').trim() || '—';
+  return parsed.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function formatMandiUpdatedRelative(
+  raw?: string | null,
+  baseDate: Date = new Date()
+): string | null {
+  const parsed = parseMandiDateValue(raw);
+  if (!parsed) return null;
+  const todayStart = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+  const marketStart = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  const diffDays = Math.round((todayStart.getTime() - marketStart.getTime()) / 86_400_000);
+  if (diffDays === 0) return 'Updated today';
+  if (diffDays === 1) return 'Updated yesterday';
+  if (diffDays > 1) return `Updated ${diffDays} days ago`;
+  return null;
+}
+

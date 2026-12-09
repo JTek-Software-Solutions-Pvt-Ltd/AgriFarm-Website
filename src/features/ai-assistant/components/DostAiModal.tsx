@@ -10,7 +10,6 @@ import {
   Bot,
   User,
   ArrowRight,
-  Camera,
   Volume2,
   AlertCircle,
   Send,
@@ -34,14 +33,13 @@ import {
   sendAiChatMessageApi,
 } from '../services/chatApi';
 import { ChatHistorySidebar } from './ChatHistorySidebar';
-import LogoImage from '../../../assets/AppAssets/SiraHub.png';
+import LogoImage from '../../../Assets/Sira_hub.png';
 
 interface DostAiModalProps {
   isOpen: boolean;
   onClose: () => void;
   setActiveTab?: (tab: ActiveTab) => void;
   language?: Language;
-  onOpenScan?: () => void;
   initialSessionId?: string | null;
   welcomeMessage?: string | null;
 }
@@ -91,7 +89,6 @@ export const DostAiModal: React.FC<DostAiModalProps> = ({
   isOpen,
   onClose,
   setActiveTab = () => {},
-  onOpenScan,
   initialSessionId = null,
   welcomeMessage = null,
 }) => {
@@ -710,17 +707,6 @@ export const DostAiModal: React.FC<DostAiModalProps> = ({
               <Plus className="w-3.5 h-3.5 text-[#e5b54f]" />
               <span>New</span>
             </button>
-
-            {onOpenScan && (
-              <button
-                type="button"
-                onClick={onOpenScan}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/20 transition cursor-pointer"
-              >
-                <Camera className="w-4 h-4 text-[#e5b54f]" />
-                <span>{t('overview.scanAction')}</span>
-              </button>
-            )}
 
             <button
               type="button"

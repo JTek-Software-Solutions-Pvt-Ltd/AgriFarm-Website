@@ -31,5 +31,7 @@ export {
   setWeatherLocation,
 } from './store/weatherSlice';
 export type { WeatherState } from './store/weatherSlice';
+export { useWeatherAdvisorySync } from './hooks/useWeatherAdvisorySync';
+export type { UseWeatherAdvisorySyncOptions } from './hooks/useWeatherAdvisorySync';
 export * from './services/weatherApi';
 export * from './services/imdWeatherApi';
