@@ -235,7 +235,7 @@ export function useVoiceToVoice({
 
     const startPayload: Record<string, unknown> = {
       type: 'start',
-      language: (languageRef.current || 'en').toLowerCase(),
+      language: 'auto',
       user_id: userIdRef.current && userIdRef.current > 0 ? userIdRef.current : 1,
     };
     if (sessionIdRef.current) {

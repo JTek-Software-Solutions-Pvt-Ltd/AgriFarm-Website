@@ -4,4 +4,6 @@
  */
 
 export { MarketPricesView } from './pages/MarketPricesView';
+export { useNearestMandis } from './hooks/useNearestMandis';
+export type { UseNearestMandisOptions, UseNearestMandisResult } from './hooks/useNearestMandis';
 export * from './services/mandiApi';

@@ -272,13 +272,113 @@ export function buildDynamicCalendarTasks(baseDate: Date = new Date()): Calendar
 }
 
 /**
- * Strips non-numeric text from farm holding input, keeping digits and at most one decimal dot.
+ * Strips all non-digit characters, optionally capping length.
+ */
+export function sanitizeDigitsInput(raw: string, maxLength?: number): string {
+  const digits = raw.replace(/\D/g, '');
+  return typeof maxLength === 'number' && maxLength > 0 ? digits.slice(0, maxLength) : digits;
+}
+
+/**
+ * Strips non-numeric text from mobile/telephone inputs while allowing an optional leading '+'.
+ */
+export function sanitizeMobileTelInput(raw: string, maxLength = 15): string {
+  const trimmed = raw.trimStart();
+  const hasLeadingPlus = trimmed.startsWith('+');
+  const digits = raw.replace(/\D/g, '');
+  const result = hasLeadingPlus ? `+${digits}` : digits;
+  return result.slice(0, maxLength);
+}
+
+/**
+ * Strips non-numeric text from farm holding / decimal input, keeping digits and at most one decimal dot.
  */
 export function sanitizeFarmHoldingInput(raw: string): string {
   const cleaned = raw.replace(/[^\d.]/g, '');
   const dotIdx = cleaned.indexOf('.');
   if (dotIdx === -1) return cleaned;
   return `${cleaned.slice(0, dotIdx + 1)}${cleaned.slice(dotIdx + 1).replace(/\./g, '')}`;
+}
+
+export function getLocalTodayIso(baseDate: Date = new Date()): string {
+  return toIsoDateKey(baseDate);
+}
+
+export function getLocalCurrentTimeHHMM(baseDate: Date = new Date()): string {
+  const h = String(baseDate.getHours()).padStart(2, '0');
+  const m = String(baseDate.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+export function formatTime24To12(hhmm: string): string {
+  const parts = hhmm.split(':');
+  if (parts.length < 2) return hhmm;
+  const h24 = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!Number.isFinite(h24) || !Number.isFinite(m)) return hhmm;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+export function validateFromToDateRange(options: {
+  fromDate: string;
+  toDate: string;
+  allowPastFrom?: boolean;
+  now?: Date;
+  fromLabel?: string;
+  toLabel?: string;
+}): string | null {
+  const {
+    fromDate,
+    toDate,
+    allowPastFrom = false,
+    now = new Date(),
+    fromLabel = 'From date',
+    toLabel = 'To date',
+  } = options;
+  const todayIso = getLocalTodayIso(now);
+
+  if (!allowPastFrom && fromDate && fromDate < todayIso) {
+    return `${fromLabel} must be today or a future date.`;
+  }
+  if (toDate && toDate < todayIso) {
+    return `${toLabel} must be today or a future date.`;
+  }
+  if (fromDate && toDate && toDate < fromDate) {
+    return `${toLabel} cannot be earlier than ${fromLabel}.`;
+  }
+  return null;
+}
+
+export function validateScheduledDateTimeRange(options: {
+  date: string;
+  fromTime?: string;
+  toTime?: string;
+  now?: Date;
+}): string | null {
+  const { date, fromTime = '', toTime = '', now = new Date() } = options;
+  const todayIso = getLocalTodayIso(now);
+  const nowHHMM = getLocalCurrentTimeHHMM(now);
+
+  if (!date) {
+    return 'Please select a valid date.';
+  }
+  if (date < todayIso) {
+    return 'Date must be today or a future date.';
+  }
+  if (date === todayIso) {
+    if (fromTime && fromTime < nowHHMM) {
+      return 'From time must be the current time or a future time.';
+    }
+    if (toTime && toTime < nowHHMM) {
+      return 'To time must be the current time or a future time.';
+    }
+  }
+  if (fromTime && toTime && toTime < fromTime) {
+    return 'To time cannot be earlier than From time.';
+  }
+  return null;
 }
 
 /**

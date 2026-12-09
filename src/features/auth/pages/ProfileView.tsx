@@ -5,6 +5,7 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Camera,
   CheckCircle2,
   Loader2,
@@ -26,7 +27,13 @@ import {
 } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import UserIcon from '../../../Assets/account.png';
-import { sanitizeFarmHoldingInput } from '../../../shared/utils/dateTime';
+import {
+  getLocalTodayIso,
+  sanitizeDigitsInput,
+  sanitizeFarmHoldingInput,
+  sanitizeMobileTelInput,
+  validateFromToDateRange,
+} from '../../../shared/utils/dateTime';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import {
   fetchDistrictListApi,
@@ -35,6 +42,7 @@ import {
   matchLocationByName,
 } from '../../../shared/services/locationApi';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
+import { selectPreviousTab, setActiveTab } from '../../../app/store/uiSlice';
 import {
   fetchCropList,
   fetchUserProfile,
@@ -109,7 +117,7 @@ function buildInitialFormState(user: UserProfile): ProfileFormState {
     soilType: user.soilType || '',
     sowingMethod: user.sowingMethod || '',
     waterSource: user.waterSource || '',
-    country: user.country || 'India',
+    country: 'India',
     state: user.state || '',
     district: user.district || '',
     village: user.village || '',
@@ -125,9 +133,20 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
+  const previousTab = useAppSelector(selectPreviousTab);
   const { crops, cropsLoading, cropsLoaded, cropsError } = useAppSelector(selectCropOptionsUi);
   const { profileLoading, profileLoaded, profileUpdating, profileError } =
     useAppSelector(selectProfileUi);
+
+  const handleGoBack = useCallback(() => {
+    const targetTab: ActiveTab =
+      previousTab && previousTab !== 'profile' ? previousTab : 'overview';
+    if (onNavigateTab) {
+      onNavigateTab(targetTab);
+    } else {
+      dispatch(setActiveTab(targetTab));
+    }
+  }, [dispatch, onNavigateTab, previousTab]);
 
   const [form, setForm] = useState<ProfileFormState | null>(() =>
     user ? buildInitialFormState(user) : null
@@ -428,7 +447,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         prev
           ? {
               ...prev,
-              country: detected.country || prev.country || 'India',
+              country: 'India',
               state: matchedGpsState?.name || detected.state || prev.state,
               district: detected.district || prev.district,
               village: detected.village || prev.village,
@@ -500,7 +519,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       }
 
       const isIndia = form.country.trim().toLowerCase() === 'india';
-      const trimmedPin = form.pincode.trim();
+      const trimmedPin = sanitizeDigitsInput(form.pincode, 6);
       if (trimmedPin) {
         if (isIndia && !/^\d{6}$/.test(trimmedPin)) {
           setErrorMsg('Please enter a valid 6-digit Indian pincode.');
@@ -510,6 +529,20 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
           setErrorMsg('Please enter a valid postal code (3–10 characters).');
           return;
         }
+      }
+
+      const startChanged =
+        form.cultivationStartDate.trim() !== (user.cultivationStartDate || '').trim();
+      const dateErr = validateFromToDateRange({
+        fromDate: form.cultivationStartDate.trim(),
+        toDate: form.expectedHarvestDate.trim(),
+        allowPastFrom: !startChanged,
+        fromLabel: 'Cultivation Start Date',
+        toLabel: 'Expected Harvest Date',
+      });
+      if (dateErr) {
+        setErrorMsg(dateErr);
+        return;
       }
 
       setErrorMsg(null);
@@ -770,7 +803,17 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
 
   if (!isAuthenticated || !user || !form) {
     return (
-      <div className="max-w-xl mx-auto py-10 animate-in fade-in duration-300">
+      <div className="max-w-xl mx-auto py-10 animate-in fade-in duration-300 space-y-4">
+        <div>
+          <button
+            type="button"
+            onClick={handleGoBack}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#d5e7db] bg-white hover:bg-[#f0f7f2] text-xs font-semibold text-[#113e2e] transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+        </div>
         <div className="bg-white rounded-2xl border border-[#e5ebe7] p-8 text-center space-y-4">
           <div className="w-11 h-11 rounded-xl bg-[#f0f7f2] text-[#113e2e] mx-auto flex items-center justify-center">
             <Lock className="w-5 h-5" />
@@ -790,28 +833,43 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               <LogIn className="w-4 h-4 text-[#e5b54f]" />
               <span>{t('auth.signIn')}</span>
             </button>
-            {onNavigateTab && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('overview')}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 transition cursor-pointer"
-              >
-                {t('nav.overview')}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleGoBack}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 transition cursor-pointer"
+            >
+              Back
+            </button>
           </div>
         </div>
       </div>
     );
   }
 
+  const todayIso = getLocalTodayIso();
+  const harvestMinDate =
+    form.cultivationStartDate && form.cultivationStartDate > todayIso
+      ? form.cultivationStartDate
+      : todayIso;
+
   return (
     <div className="max-w-3xl mx-auto space-y-5 animate-in fade-in duration-300">
-      {/* Calm Page Header */}
+      {/* Calm Page Header with Back Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold font-serif text-[#14382d]">{t('profile.title')}</h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{t('profile.subtitle')}</p>
+        <div className="flex items-start gap-3">
+          <button
+            type="button"
+            onClick={handleGoBack}
+            aria-label="Go back"
+            className="mt-0.5 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#d5e7db] bg-white hover:bg-[#f0f7f2] text-xs font-semibold text-[#113e2e] transition whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-[#175638]" />
+            <span>Back</span>
+          </button>
+          <div>
+            <h1 className="text-2xl font-bold font-serif text-[#14382d]">{t('profile.title')}</h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{t('profile.subtitle')}</p>
+          </div>
         </div>
 
         <button
@@ -930,8 +988,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               <input
                 id="profile-phone"
                 type="tel"
+                inputMode="tel"
+                maxLength={13}
                 value={form.mobile}
-                onChange={(e) => updateField('mobile', e.target.value)}
+                onChange={(e) =>
+                  updateField('mobile', sanitizeMobileTelInput(e.target.value, 13))
+                }
                 placeholder="+919876543210"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
               />
@@ -972,6 +1034,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                   id="profile-farm-holding"
                   type="text"
                   inputMode="decimal"
+                  maxLength={8}
                   value={form.farmHolding}
                   onChange={(e) =>
                     updateField('farmHolding', sanitizeFarmHoldingInput(e.target.value))
@@ -1019,8 +1082,29 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               <input
                 id="profile-cultivation-start"
                 type="date"
+                min={todayIso}
                 value={form.cultivationStartDate}
-                onChange={(e) => updateField('cultivationStartDate', e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val && val < todayIso) {
+                    setErrorMsg('Cultivation Start Date must be today or a future date.');
+                    return;
+                  }
+                  setForm((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          cultivationStartDate: val,
+                          expectedHarvestDate:
+                            val && prev.expectedHarvestDate && prev.expectedHarvestDate < val
+                              ? val
+                              : prev.expectedHarvestDate,
+                        }
+                      : prev
+                  );
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
               />
             </div>
@@ -1035,8 +1119,20 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               <input
                 id="profile-expected-harvest"
                 type="date"
+                min={harvestMinDate}
                 value={form.expectedHarvestDate}
-                onChange={(e) => updateField('expectedHarvestDate', e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val && val < harvestMinDate) {
+                    setErrorMsg(
+                      form.cultivationStartDate && form.cultivationStartDate >= todayIso
+                        ? 'Expected Harvest Date cannot be earlier than Cultivation Start Date.'
+                        : 'Expected Harvest Date must be today or a future date.'
+                    );
+                    return;
+                  }
+                  updateField('expectedHarvestDate', val);
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
               />
             </div>
@@ -1209,31 +1305,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               </label>
               <select
                 id="profile-country"
-                value={form.country}
-                onChange={(e) => {
-                  const nextCountry = e.target.value;
-                  setSelectedStateId(undefined);
-                  setSelectedDistrictId(undefined);
-                  setCustomVillageMode(false);
-                  setForm((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          country: nextCountry,
-                          state: '',
-                          district: '',
-                          village: '',
-                          latitude: undefined,
-                          longitude: undefined,
-                        }
-                      : prev
-                  );
-                  setErrorMsg(null);
-                  setSuccessMsg(null);
-                }}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
+                value="India"
+                disabled
+                aria-disabled="true"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-slate-100 text-slate-600 cursor-not-allowed text-xs sm:text-sm font-medium"
               >
-                {COUNTRY_OPTIONS.map((c) => (
+                {COUNTRY_OPTIONS.filter((c) => c.iso === DEFAULT_COUNTRY_ISO).map((c) => (
                   <option key={c.iso} value={c.name}>
                     {c.name}
                   </option>
@@ -1450,8 +1527,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
               <input
                 id="profile-pincode"
                 type="text"
+                inputMode="numeric"
+                maxLength={6}
                 value={form.pincode}
-                onChange={(e) => updateField('pincode', e.target.value)}
+                onChange={(e) =>
+                  updateField('pincode', sanitizeDigitsInput(e.target.value, 6))
+                }
                 placeholder={isIndiaSelected ? '6-digit pincode' : 'Postal code'}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
               />

@@ -441,6 +441,20 @@ export const LocationModal: React.FC = memo(() => {
             <div className="text-[11px] font-semibold text-slate-500">
               Select by State, District &amp; Village
             </div>
+            <div>
+              <label htmlFor="loc-modal-country" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Country
+              </label>
+              <select
+                id="loc-modal-country"
+                value="India"
+                disabled
+                aria-disabled="true"
+                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-slate-100 text-slate-600 cursor-not-allowed text-xs font-medium"
+              >
+                <option value="India">India</option>
+              </select>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label htmlFor="loc-modal-state" className="block text-[11px] font-semibold text-slate-600 mb-1">

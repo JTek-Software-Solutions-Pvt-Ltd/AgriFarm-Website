@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActiveTab, NearestMandiRecord, NotificationItem } from '../../../shared/types';
+import { ActiveTab, NotificationItem } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import {
@@ -16,21 +16,15 @@ import {
   selectCropOptionsUi,
   selectIsAuthenticated,
 } from '../../auth';
-import { fetchNearestMandisApi } from '../../market';
+import { useNearestMandis } from '../../market';
 import {
-  fetchImdDistrictBundle,
-  fetchWeatherAdvisory,
   getActiveImdWarningEntries,
-  resolveProfileImdIds,
   selectWeatherAdvisoryUi,
   selectWeatherImdUi,
   selectWeatherUi,
+  useWeatherAdvisorySync,
 } from '../../weather';
-import {
-  fetchDistrictListApi,
-  fetchStateListApi,
-  matchLocationByName,
-} from '../../../shared/services/locationApi';
+import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import {
   formatFullDisplayDate,
   formatLiveClockTime,
@@ -48,7 +42,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   onOpenReportModal,
   onOpenScanModal,
 }) => {
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
@@ -56,7 +50,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   const { crops, cropsLoading, cropsLoaded, cropsError } = useAppSelector(selectCropOptionsUi);
   const { location, current, forecast } = useAppSelector(selectWeatherUi);
   const { advisory, advisoryCropStage } = useAppSelector(selectWeatherAdvisoryUi);
-  const { warnings: imdWarnings, districtId: imdDistrictId } = useAppSelector(selectWeatherImdUi);
+  const { warnings: imdWarnings } = useAppSelector(selectWeatherImdUi);
   const now = useLiveNow();
 
   const [readIds, setReadIds] = useState<string[]>([]);
@@ -77,7 +71,6 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
   }, [decodedJwt, user]);
 
-  const rawUserIdStr = resolvedAuthUserId ? String(resolvedAuthUserId) : undefined;
   const activeCropId = user?.cropId && user.cropId > 0 ? user.cropId : (crops[0]?.id ?? 0);
   const activeCropName =
     crops.find((c) => c.id === activeCropId)?.label || user?.primaryCrop || 'Active Crop';
@@ -88,128 +81,32 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   );
 
   // Sync live advisory & IMD warnings when viewing alerts
-  useEffect(() => {
-    dispatch(
-      fetchWeatherAdvisory({
-        userId: rawUserIdStr,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        cropStage: advisoryCropStage,
-        language,
-        forecastDays: 7,
-      })
-    );
-  }, [
-    dispatch,
-    rawUserIdStr,
-    location.latitude,
-    location.longitude,
-    advisoryCropStage,
-    language,
-  ]);
-
-  useEffect(() => {
-    if (!isAuthenticated || !user) return;
-    const { districtId: profileDistId } = resolveProfileImdIds(location, user);
-    const effectiveDist = profileDistId || imdDistrictId;
-    if (effectiveDist) {
-      dispatch(fetchImdDistrictBundle({ districtId: effectiveDist }));
-    }
-  }, [dispatch, imdDistrictId, isAuthenticated, location, user]);
+  useWeatherAdvisorySync({ includeImdDistrict: true });
 
   const defaultStateName = (location.state || user?.state || '').trim() || undefined;
   const defaultDistrictName = (location.district || user?.district || '').trim() || undefined;
 
-  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(
-    () => location.stateId ?? user?.stateId
-  );
-  const [resolvedDistrictId, setResolvedDistrictId] = useState<number | undefined>(
-    () => location.districtId ?? user?.districtId
-  );
+  const {
+    stateId: resolvedStateId,
+    districtId: resolvedDistrictId,
+    resolving: resolvingLocationIds,
+  } = useResolvedLocationIds({
+    stateName: defaultStateName,
+    districtName: defaultDistrictName,
+    explicitStateId: location.stateId ?? (!location.state ? user?.stateId : undefined),
+    explicitDistrictId: location.districtId ?? (!location.district ? user?.districtId : undefined),
+  });
 
-  useEffect(() => {
-    if (location.stateId && location.stateId > 0) {
-      setResolvedStateId(location.stateId);
-      return;
-    }
-    if (!location.state && user?.stateId && user.stateId > 0) {
-      setResolvedStateId(user.stateId);
-      return;
-    }
-    if (!defaultStateName) {
-      setResolvedStateId(undefined);
-      return;
-    }
-    const controller = new AbortController();
-    fetchStateListApi(1, controller.signal)
-      .then((states) => {
-        if (!controller.signal.aborted) {
-          setResolvedStateId(matchLocationByName(states, defaultStateName)?.id);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResolvedStateId(undefined);
-      });
-    return () => controller.abort();
-  }, [defaultStateName, location.state, location.stateId, user?.stateId]);
+  const { mandis: fetchedNearestMandis } = useNearestMandis({
+    userId: resolvedAuthUserId ?? 3,
+    cropId: activeCropId,
+    stateId: resolvedStateId,
+    districtId: resolvedDistrictId,
+    enabled: activeCropId > 0,
+    waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
+  });
 
-  useEffect(() => {
-    if (location.districtId && location.districtId > 0) {
-      setResolvedDistrictId(location.districtId);
-      return;
-    }
-    if (!location.district && user?.districtId && user.districtId > 0) {
-      setResolvedDistrictId(user.districtId);
-      return;
-    }
-    if (!resolvedStateId || !defaultDistrictName) {
-      setResolvedDistrictId(undefined);
-      return;
-    }
-    const controller = new AbortController();
-    fetchDistrictListApi(resolvedStateId, controller.signal)
-      .then((districts) => {
-        if (!controller.signal.aborted) {
-          setResolvedDistrictId(matchLocationByName(districts, defaultDistrictName)?.id);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResolvedDistrictId(undefined);
-      });
-    return () => controller.abort();
-  }, [defaultDistrictName, location.district, location.districtId, resolvedStateId, user?.districtId]);
-
-  const [nearestMandis, setNearestMandis] = useState<NearestMandiRecord[]>([]);
-
-  useEffect(() => {
-    if (!activeCropId || activeCropId <= 0) {
-      return;
-    }
-    const controller = new AbortController();
-    fetchNearestMandisApi(
-      {
-        userId: resolvedAuthUserId ?? 3,
-        cropId: activeCropId,
-        ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
-        ...(resolvedDistrictId ? { districtId: resolvedDistrictId } : {}),
-      },
-      controller.signal
-    )
-      .then((res) => {
-        if (!controller.signal.aborted && res.success) {
-          setNearestMandis(res.data.slice(0, 3));
-        }
-      })
-      .catch(() => {
-        // Ignore transient mandi errors in alert feed
-      });
-    return () => controller.abort();
-  }, [
-    activeCropId,
-    resolvedAuthUserId,
-    resolvedDistrictId,
-    resolvedStateId,
-  ]);
+  const nearestMandis = useMemo(() => fetchedNearestMandis.slice(0, 3), [fetchedNearestMandis]);
 
   const rawGust = current?.wind_gusts_10m ?? forecast[0]?.wind_speed_10m_max;
   const liveGusts =

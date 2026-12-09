@@ -649,10 +649,9 @@ export function buildImdDistrictFetchKey(params: {
   latitude?: number;
   longitude?: number;
 }): string {
-  const uid = normalizeOptionalUserId(params.userId) || 'auth';
   const dist = (params.districtId || '').trim();
   if (dist) {
-    return `${uid}|id:${dist}`;
+    return `id:${dist}`;
   }
   const lat =
     typeof params.latitude === 'number' && Number.isFinite(params.latitude)
@@ -662,7 +661,7 @@ export function buildImdDistrictFetchKey(params: {
     typeof params.longitude === 'number' && Number.isFinite(params.longitude)
       ? params.longitude.toFixed(4)
       : 'na';
-  return `${uid}|coords:${lat}|${lon}`;
+  return `coords:${lat}|${lon}`;
 }
 
 /**

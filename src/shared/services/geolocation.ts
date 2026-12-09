@@ -5,6 +5,49 @@
 
 import { DetectedAddress } from '../types';
 
+export const INDIA_ONLY_ERROR_MESSAGE = 'This application is only available in India.';
+
+/**
+ * Verifies that detected or searched coordinates/address belong to India.
+ */
+export function isLocationInIndia(params: {
+  country?: string | null;
+  countryCode?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}): boolean {
+  const code = (params.countryCode || '').trim().toLowerCase();
+  if (code) {
+    return code === 'in' || code === 'ind';
+  }
+
+  const country = (params.country || '').trim().toLowerCase();
+  if (country) {
+    return (
+      country === 'india' ||
+      country === 'bharat' ||
+      country === 'republic of india' ||
+      country === 'in'
+    );
+  }
+
+  if (
+    typeof params.latitude === 'number' &&
+    Number.isFinite(params.latitude) &&
+    typeof params.longitude === 'number' &&
+    Number.isFinite(params.longitude)
+  ) {
+    return (
+      params.latitude >= 6.4 &&
+      params.latitude <= 37.6 &&
+      params.longitude >= 68.0 &&
+      params.longitude <= 97.5
+    );
+  }
+
+  return true;
+}
+
 /**
  * Requests browser geolocation permission, captures lat/lon, and reverse-geocodes coordinates into address fields.
  */
@@ -39,6 +82,7 @@ export async function detectCurrentAddress(): Promise<DetectedAddress> {
   let village = '';
   let pincode = '';
   let country = '';
+  let countryCode = '';
 
   try {
     const res = await fetch(
@@ -71,12 +115,13 @@ export async function detectCurrentAddress(): Promise<DetectedAddress> {
       ).trim();
       pincode = String(addr.postcode || '').replace(/\s+/g, '').trim();
       country = String(addr.country || '').trim();
+      countryCode = String(addr.country_code || '').trim();
     }
   } catch {
     // Fall back to secondary reverse-geocoding endpoint below
   }
 
-  if (!state && !district && !village && !pincode) {
+  if (!state && !district && !village && !pincode && !country && !countryCode) {
     try {
       const bdcRes = await fetch(
         `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
@@ -100,10 +145,22 @@ export async function detectCurrentAddress(): Promise<DetectedAddress> {
         village = String(bdc?.city || bdc?.locality || '').trim();
         pincode = String(bdc?.postcode || '').replace(/\s+/g, '').trim();
         country = String(bdc?.countryName || '').trim();
+        countryCode = String(bdc?.countryCode || '').trim();
       }
     } catch {
-      // Coordinates alone still remain valid below
+      // Coordinates alone still checked against India bounding box below
     }
+  }
+
+  if (
+    !isLocationInIndia({
+      country,
+      countryCode,
+      latitude,
+      longitude,
+    })
+  ) {
+    throw new Error(INDIA_ONLY_ERROR_MESSAGE);
   }
 
   const labelParts = [village, district, state].filter(Boolean);
@@ -119,6 +176,6 @@ export async function detectCurrentAddress(): Promise<DetectedAddress> {
     district,
     village,
     pincode,
-    country,
+    country: country || 'India',
   };
 }

@@ -7,9 +7,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActiveTab,
   LocationDistrictItem,
-  LocationStateItem,
-  NearestMandiRecord,
-  NearestMandisSearchType,
 } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
@@ -24,12 +21,12 @@ import {
   selectIsAuthenticated,
 } from '../../auth';
 import { selectWeatherUi } from '../../weather';
-import { fetchNearestMandisApi } from '../services/mandiApi';
+import { useNearestMandis } from '../hooks/useNearestMandis';
 import {
   fetchDistrictListApi,
-  fetchStateListApi,
-  matchLocationByName,
+  getCachedDistricts,
 } from '../../../shared/services/locationApi';
+import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import {
   AlertCircle,
   RefreshCw,
@@ -113,10 +110,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   );
   const hasManualCropSelectionRef = useRef(false);
 
-  const [statesList, setStatesList] = useState<LocationStateItem[]>([]);
-  const [statesLoading, setStatesLoading] = useState(false);
-  const [districtsList, setDistrictsList] = useState<LocationDistrictItem[]>([]);
-  const [districtsLoading, setDistrictsLoading] = useState(false);
+  const [manualDistrictsList, setManualDistrictsList] = useState<LocationDistrictItem[]>([]);
+  const [manualDistrictsLoading, setManualDistrictsLoading] = useState(false);
 
   const [hasManualLocation, setHasManualLocation] = useState(false);
   const [selectedStateId, setSelectedStateId] = useState<number | undefined>(
@@ -146,64 +141,62 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     }
   }, [cropOptions, selectedCropId, user?.cropId]);
 
-  // Fetch live States from location API
-  useEffect(() => {
-    const controller = new AbortController();
-    setStatesLoading(true);
-    fetchStateListApi(1, controller.signal)
-      .then((list) => {
-        if (!controller.signal.aborted) {
-          setStatesList(list);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatesList([]);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setStatesLoading(false);
-      });
-    return () => controller.abort();
-  }, []);
-
-  // Resolve weather/user default stateId automatically when not manually overridden
-  const resolvedDefaultStateId = useMemo(() => {
-    if (location.stateId && location.stateId > 0) return location.stateId;
-    if (!location.state && user?.stateId && user.stateId > 0) return user.stateId;
-    if (!userDefaultStateName || statesList.length === 0) return undefined;
-    return matchLocationByName(statesList, userDefaultStateName)?.id;
-  }, [location.state, location.stateId, statesList, user?.stateId, userDefaultStateName]);
+  const {
+    stateId: resolvedDefaultStateId,
+    districtId: resolvedDefaultDistrictId,
+    statesList,
+    districtsList: defaultDistrictsList,
+    statesLoading,
+    districtsLoading: defaultDistrictsLoading,
+    resolving: resolvingDefaultLocation,
+  } = useResolvedLocationIds({
+    stateName: userDefaultStateName || undefined,
+    districtName: userDefaultDistrictName || undefined,
+    explicitStateId: location.stateId ?? (!location.state ? user?.stateId : undefined),
+    explicitDistrictId: location.districtId ?? (!location.district ? user?.districtId : undefined),
+  });
 
   const effectiveStateId = hasManualLocation ? selectedStateId : resolvedDefaultStateId;
 
-  // Fetch live Districts whenever effectiveStateId changes
+  // Fetch live Districts when manually overriding state to a different state ID
   useEffect(() => {
-    if (!effectiveStateId || effectiveStateId <= 0) {
-      setDistrictsList([]);
+    if (!hasManualLocation || !selectedStateId || selectedStateId <= 0) {
+      setManualDistrictsList([]);
+      setManualDistrictsLoading(false);
       return;
     }
-    const controller = new AbortController();
-    setDistrictsLoading(true);
-    fetchDistrictListApi(effectiveStateId, controller.signal)
+    if (selectedStateId === resolvedDefaultStateId && defaultDistrictsList.length > 0) {
+      setManualDistrictsList(defaultDistrictsList);
+      setManualDistrictsLoading(false);
+      return;
+    }
+    const cached = getCachedDistricts(selectedStateId);
+    if (cached) {
+      setManualDistrictsList(cached);
+      setManualDistrictsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setManualDistrictsLoading(true);
+    fetchDistrictListApi(selectedStateId)
       .then((list) => {
-        if (!controller.signal.aborted) {
-          setDistrictsList(list);
+        if (!cancelled) {
+          setManualDistrictsList(list);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setDistrictsList([]);
+        if (!cancelled) setManualDistrictsList([]);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setDistrictsLoading(false);
+        if (!cancelled) setManualDistrictsLoading(false);
       });
-    return () => controller.abort();
-  }, [effectiveStateId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultDistrictsList, hasManualLocation, resolvedDefaultStateId, selectedStateId]);
 
-  const resolvedDefaultDistrictId = useMemo(() => {
-    if (location.districtId && location.districtId > 0) return location.districtId;
-    if (!location.district && user?.districtId && user.districtId > 0) return user.districtId;
-    if (!userDefaultDistrictName || districtsList.length === 0) return undefined;
-    return matchLocationByName(districtsList, userDefaultDistrictName)?.id;
-  }, [districtsList, location.district, location.districtId, user?.districtId, userDefaultDistrictName]);
+  const districtsList = hasManualLocation ? manualDistrictsList : defaultDistrictsList;
+  const districtsLoading = hasManualLocation ? manualDistrictsLoading : defaultDistrictsLoading;
 
   const effectiveDistrictId = hasManualLocation ? selectedDistrictId : resolvedDefaultDistrictId;
 
@@ -213,14 +206,6 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       setSelectedDistrictId(resolvedDefaultDistrictId);
     }
   }, [hasManualLocation, resolvedDefaultDistrictId, resolvedDefaultStateId]);
-
-  const [nearestMandis, setNearestMandis] = useState<NearestMandiRecord[]>([]);
-  const [searchType, setSearchType] = useState<NearestMandisSearchType>('nearest');
-  const [mandiMessage, setMandiMessage] = useState<string>('');
-  const [mandisLoading, setMandisLoading] = useState<boolean>(false);
-  const [mandisError, setMandisError] = useState<string | null>(null);
-  const [mandisNotFound, setMandisNotFound] = useState<boolean>(false);
-  const [refreshTick, setRefreshTick] = useState<number>(0);
 
   const effectiveStateName = useMemo(() => {
     if (effectiveStateId) {
@@ -240,64 +225,26 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   const mandiUserId = resolvedAuthUserId ?? 3;
 
-  useEffect(() => {
-    if (!selectedCropId || selectedCropId <= 0) {
-      return;
-    }
-    const controller = new AbortController();
-    setMandisLoading(true);
-    setMandisError(null);
-    setMandisNotFound(false);
+  const {
+    mandis: nearestMandis,
+    searchType,
+    loading: mandisLoading,
+    error: mandisError,
+    infoMessage: mandiInfoMessage,
+    refetch: refetchMandis,
+  } = useNearestMandis({
+    userId: mandiUserId,
+    cropId: selectedCropId,
+    stateId: effectiveStateId,
+    districtId: effectiveDistrictId,
+    enabled: selectedCropId > 0,
+    waitingForDeps:
+      (!hasManualLocation && resolvingDefaultLocation) ||
+      (isAuthenticated && resolvedAuthUserId === null),
+  });
 
-    fetchNearestMandisApi(
-      {
-        userId: mandiUserId,
-        cropId: selectedCropId,
-        ...(effectiveStateId ? { stateId: effectiveStateId } : {}),
-        ...(effectiveDistrictId ? { districtId: effectiveDistrictId } : {}),
-      },
-      controller.signal
-    )
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        if (!res.success || res.data.length === 0) {
-          setNearestMandis([]);
-          setSearchType(res.searchType || 'nearest');
-          setMandiMessage(res.message);
-          setMandisNotFound(true);
-          return;
-        }
-
-        setNearestMandis(res.data);
-        setSearchType(res.searchType);
-        setMandiMessage(res.message);
-        setMandisNotFound(false);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-          return;
-        }
-        setNearestMandis([]);
-        setMandisError(
-          err instanceof Error && err.message ? err.message : 'Unable to load nearest mandis.'
-        );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setMandisLoading(false);
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [
-    effectiveDistrictId,
-    effectiveStateId,
-    mandiUserId,
-    refreshTick,
-    selectedCropId,
-  ]);
+  const mandisNotFound = !mandisLoading && !mandisError && nearestMandis.length === 0;
+  const mandiMessage = mandiInfoMessage || '';
 
   const selectedCropName = useMemo(() => {
     return (
@@ -408,7 +355,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setRefreshTick((n) => n + 1)}
+            onClick={refetchMandis}
             disabled={mandisLoading}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#d6e5d8] bg-[#f8faf7] hover:bg-[#edf5ef] text-xs font-semibold text-[#113e2e] transition cursor-pointer disabled:opacity-60 self-start shrink-0 whitespace-nowrap"
           >
@@ -643,7 +590,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setRefreshTick((n) => n + 1)}
+              onClick={refetchMandis}
               className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-red-800 hover:bg-red-100/50 cursor-pointer"
             >
               Retry

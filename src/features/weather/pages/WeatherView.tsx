@@ -26,6 +26,7 @@ import {
   setAdvisoryCropStage,
   setWeatherLocation,
 } from '../store/weatherSlice';
+import { useWeatherAdvisorySync } from '../hooks/useWeatherAdvisorySync';
 import { WeatherAdvisorySection } from '../components/WeatherAdvisorySection';
 import { ImdWeatherSection } from '../components/ImdWeatherSection';
 import { resolveProfileImdIds } from '../services/imdWeatherApi';
@@ -120,47 +121,7 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
     [isAuthenticated, location, user]
   );
 
-  useEffect(() => {
-    dispatch(
-      fetchWeatherAdvisory({
-        userId: rawUserId,
-        locationName: location.label,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        cropStage: advisoryCropStage,
-        language: language || 'en',
-        forecastDays: 7,
-      })
-    );
-  }, [
-    dispatch,
-    rawUserId,
-    location.label,
-    location.latitude,
-    location.longitude,
-    advisoryCropStage,
-    language,
-  ]);
-
-  useEffect(() => {
-    if (!isAuthenticated || locationSyncing) return;
-    dispatch(
-      fetchImdDistrictBundle({
-        userId: rawUserId,
-        districtId: profileDistrictId,
-        latitude: location.latitude,
-        longitude: location.longitude,
-      })
-    );
-  }, [
-    dispatch,
-    isAuthenticated,
-    locationSyncing,
-    rawUserId,
-    profileDistrictId,
-    location.latitude,
-    location.longitude,
-  ]);
+  useWeatherAdvisorySync({ includeImdDistrict: true });
 
   const handleRefreshImd = useCallback(() => {
     if (!isAuthenticated) return;

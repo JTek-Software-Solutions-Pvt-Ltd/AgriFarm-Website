@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActiveTab, NearestMandiRecord } from '../../../shared/types';
+import { ActiveTab } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import {
@@ -18,16 +18,16 @@ import {
   selectIsAuthenticated,
 } from '../../auth';
 import { CropCatalogSection } from '../components/CropCatalogSection';
-import { fetchNearestMandisApi } from '../../market';
+import { useNearestMandis } from '../../market';
 import {
   CROP_STAGE_OPTIONS,
   describeWmoCode,
-  fetchWeatherAdvisory,
   getActiveImdWarningEntries,
   selectWeatherAdvisoryUi,
   selectWeatherImdUi,
   selectWeatherUi,
   setAdvisoryCropStage,
+  useWeatherAdvisorySync,
 } from '../../weather';
 import {
   formatFarmHoldingAcres,
@@ -35,11 +35,7 @@ import {
   getCurrentAgriSeason,
   useLiveNow,
 } from '../../../shared/utils/dateTime';
-import {
-  fetchDistrictListApi,
-  fetchStateListApi,
-  matchLocationByName,
-} from '../../../shared/services/locationApi';
+import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import {
   ArrowRight,
   Check,
@@ -65,7 +61,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
   onOpenAiChat: propOnOpenAiChat,
   onOpenDostAi,
 }) => {
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
@@ -92,7 +88,6 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
     const parsed = raw ? Number(raw) : NaN;
     return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
   }, [decodedJwt, user]);
-  const rawUserIdStr = resolvedAuthUserId ? String(resolvedAuthUserId) : undefined;
 
   const [selectedCropId, setSelectedCropId] = useState<number>(() =>
     user?.cropId && user.cropId > 0 ? user.cropId : 0
@@ -127,120 +122,32 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
       : cropOptions;
   }, [activeCropMeta, cropOptions, selectedCropId]);
 
-  useEffect(() => {
-    dispatch(
-      fetchWeatherAdvisory({
-        userId: rawUserIdStr,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        cropStage: advisoryCropStage,
-        language,
-        forecastDays: 7,
-      })
-    );
-  }, [
-    dispatch,
-    rawUserIdStr,
-    location.latitude,
-    location.longitude,
-    advisoryCropStage,
-    language,
-  ]);
+  useWeatherAdvisorySync({ includeImdDistrict: false });
 
   const defaultState = (location.state || user?.state || '').trim() || undefined;
   const defaultDistrict = (location.district || user?.district || '').trim() || undefined;
 
-  const [resolvedStateId, setResolvedStateId] = useState<number | undefined>(
-    () => location.stateId ?? user?.stateId
-  );
-  const [resolvedDistrictId, setResolvedDistrictId] = useState<number | undefined>(
-    () => location.districtId ?? user?.districtId
-  );
+  const {
+    stateId: resolvedStateId,
+    districtId: resolvedDistrictId,
+    resolving: resolvingLocationIds,
+  } = useResolvedLocationIds({
+    stateName: defaultState,
+    districtName: defaultDistrict,
+    explicitStateId: location.stateId ?? (!location.state ? user?.stateId : undefined),
+    explicitDistrictId: location.districtId ?? (!location.district ? user?.districtId : undefined),
+  });
 
-  useEffect(() => {
-    if (location.stateId && location.stateId > 0) {
-      setResolvedStateId(location.stateId);
-      return;
-    }
-    if (!location.state && user?.stateId && user.stateId > 0) {
-      setResolvedStateId(user.stateId);
-      return;
-    }
-    if (!defaultState) {
-      setResolvedStateId(undefined);
-      return;
-    }
-    const controller = new AbortController();
-    fetchStateListApi(1, controller.signal)
-      .then((states) => {
-        if (!controller.signal.aborted) {
-          setResolvedStateId(matchLocationByName(states, defaultState)?.id);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResolvedStateId(undefined);
-      });
-    return () => controller.abort();
-  }, [defaultState, location.state, location.stateId, user?.stateId]);
+  const { mandis: nearestMandis, loading: mandiLoading } = useNearestMandis({
+    userId: resolvedAuthUserId ?? 3,
+    cropId: selectedCropId,
+    stateId: resolvedStateId,
+    districtId: resolvedDistrictId,
+    enabled: selectedCropId > 0,
+    waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
+  });
 
-  useEffect(() => {
-    if (location.districtId && location.districtId > 0) {
-      setResolvedDistrictId(location.districtId);
-      return;
-    }
-    if (!location.district && user?.districtId && user.districtId > 0) {
-      setResolvedDistrictId(user.districtId);
-      return;
-    }
-    if (!resolvedStateId || !defaultDistrict) {
-      setResolvedDistrictId(undefined);
-      return;
-    }
-    const controller = new AbortController();
-    fetchDistrictListApi(resolvedStateId, controller.signal)
-      .then((districts) => {
-        if (!controller.signal.aborted) {
-          setResolvedDistrictId(matchLocationByName(districts, defaultDistrict)?.id);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResolvedDistrictId(undefined);
-      });
-    return () => controller.abort();
-  }, [defaultDistrict, location.district, location.districtId, resolvedStateId, user?.districtId]);
-
-  const [topMandi, setTopMandi] = useState<NearestMandiRecord | null>(null);
-  const [mandiLoading, setMandiLoading] = useState(false);
-
-  useEffect(() => {
-    if (!selectedCropId || selectedCropId <= 0) {
-      setTopMandi(null);
-      return;
-    }
-    const controller = new AbortController();
-    setMandiLoading(true);
-    fetchNearestMandisApi(
-      {
-        userId: resolvedAuthUserId ?? 3,
-        cropId: selectedCropId,
-        ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
-        ...(resolvedDistrictId ? { districtId: resolvedDistrictId } : {}),
-      },
-      controller.signal
-    )
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        setTopMandi(res.success && res.data.length > 0 ? res.data[0] : null);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setTopMandi(null);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setMandiLoading(false);
-      });
-
-    return () => controller.abort();
-  }, [resolvedAuthUserId, resolvedDistrictId, resolvedStateId, selectedCropId]);
+  const topMandi = nearestMandis[0] ?? null;
 
   const activeDistrict = useMemo(
     () => location.district || user?.district || location.label.split(',')[0].trim() || 'Regional',

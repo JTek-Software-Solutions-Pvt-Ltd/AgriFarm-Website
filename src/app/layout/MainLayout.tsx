@@ -68,10 +68,6 @@ const GlobalModals = memo(() => {
         onClose={() => dispatch(setAiChatOpen(false))}
         setActiveTab={(tab) => dispatch(setActiveTab(tab))}
         language={language}
-        onOpenScan={() => {
-          dispatch(setAiChatOpen(false));
-          dispatch(setScanModalOpen(true));
-        }}
       />
 
       <WelcomePopupModal onOpenAiChat={handleOpenAiChatFromWelcome} />

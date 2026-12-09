@@ -31,7 +31,6 @@ import {
   COUNTRY_OPTIONS,
   DEFAULT_COUNTRY_ISO,
   extractNationalDigits,
-  findCountryByDialCode,
   findCountryByIso,
   formatPhoneForDisplay,
   isValidNationalMobile,
@@ -57,7 +56,6 @@ import LogoImage from '../../../Assets/Sira_hub.png';
 
 interface MobileStepProps {
   initialPhone: string;
-  initialCountryIso: string;
   sendingOtp: boolean;
   serverError: string | null;
   statusMessage: string | null;
@@ -67,7 +65,6 @@ interface MobileStepProps {
 const MobileStepForm = memo<MobileStepProps>(
   ({
     initialPhone,
-    initialCountryIso,
     sendingOtp,
     serverError,
     statusMessage,
@@ -76,26 +73,22 @@ const MobileStepForm = memo<MobileStepProps>(
     const dispatch = useAppDispatch();
     const { t } = useTranslation();
 
-    const [countryIso, setCountryIso] = useState(
-      () => initialCountryIso || DEFAULT_COUNTRY_ISO
-    );
+    const indiaCountry = useMemo(() => findCountryByIso(DEFAULT_COUNTRY_ISO), []);
+    const [countryIso] = useState(DEFAULT_COUNTRY_ISO);
     const [mobileInput, setMobileInput] = useState(() =>
-      extractNationalDigits(initialPhone, initialCountryIso)
+      extractNationalDigits(initialPhone, DEFAULT_COUNTRY_ISO)
     );
     const [localError, setLocalError] = useState<string | null>(null);
     const [googleNotice, setGoogleNotice] = useState(false);
     const mobileInputRef = useRef<HTMLInputElement | null>(null);
 
-    const selectedCountry = useMemo(() => findCountryByIso(countryIso), [countryIso]);
+    const selectedCountry = indiaCountry;
 
     useEffect(() => {
-      if (initialCountryIso) {
-        setCountryIso(initialCountryIso);
-      }
       if (initialPhone) {
-        setMobileInput(extractNationalDigits(initialPhone, initialCountryIso));
+        setMobileInput(extractNationalDigits(initialPhone, DEFAULT_COUNTRY_ISO));
       }
-    }, [initialPhone, initialCountryIso]);
+    }, [initialPhone]);
 
     useEffect(() => {
       const timer = setTimeout(() => mobileInputRef.current?.focus(), 60);
@@ -104,46 +97,23 @@ const MobileStepForm = memo<MobileStepProps>(
 
     const activeError = localError || serverError;
 
-    const handleCountryCodeChange = useCallback(
-      (e: React.ChangeEvent<HTMLSelectElement>) => {
-        const nextIso = e.target.value;
-        const nextCountry = findCountryByIso(nextIso);
-        setCountryIso(nextIso);
-        setMobileInput((prev) => prev.slice(0, nextCountry.maxDigits));
-        if (localError) setLocalError(null);
-        if (serverError) dispatch(clearAuthMessages());
-      },
-      [dispatch, localError, serverError]
-    );
-
     const handleMobileChange = useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
         const raw = e.target.value;
         let cleaned = raw.replace(/\D/g, '');
-        let activeCountry = selectedCountry;
+        const dialDigits = indiaCountry.dialCode.slice(1);
 
-        if (raw.trim().startsWith('+') && cleaned.length > 0) {
-          const matched = findCountryByDialCode(`+${cleaned}`, countryIso);
-          const dialDigits = matched.dialCode.slice(1);
-          if (cleaned.startsWith(dialDigits)) {
-            cleaned = cleaned.slice(dialDigits.length);
-            activeCountry = matched;
-            if (matched.iso !== countryIso) {
-              setCountryIso(matched.iso);
-            }
-          }
-        } else if (
-          cleaned.length > selectedCountry.maxDigits &&
-          cleaned.startsWith(selectedCountry.dialCode.slice(1))
-        ) {
-          cleaned = cleaned.slice(selectedCountry.dialCode.slice(1).length);
+        if (raw.trim().startsWith('+') && cleaned.startsWith(dialDigits)) {
+          cleaned = cleaned.slice(dialDigits.length);
+        } else if (cleaned.length > indiaCountry.maxDigits && cleaned.startsWith(dialDigits)) {
+          cleaned = cleaned.slice(dialDigits.length);
         }
 
-        setMobileInput(cleaned.slice(0, activeCountry.maxDigits));
+        setMobileInput(cleaned.slice(0, indiaCountry.maxDigits));
         if (localError) setLocalError(null);
         if (serverError) dispatch(clearAuthMessages());
       },
-      [countryIso, dispatch, localError, selectedCountry, serverError]
+      [dispatch, indiaCountry.dialCode, indiaCountry.maxDigits, localError, serverError]
     );
 
     const handleSubmit = useCallback(
@@ -186,12 +156,12 @@ const MobileStepForm = memo<MobileStepProps>(
               <select
                 id="auth-mobile-country-code"
                 aria-label="Country code"
-                value={countryIso}
-                onChange={handleCountryCodeChange}
-                className="pl-3 pr-2 py-2.5 text-xs font-semibold text-[#113E2E] border-r border-[#d5e7db] bg-[#F0F7F2] focus:outline-none cursor-pointer shrink-0 tabular-nums notranslate"
+                value={DEFAULT_COUNTRY_ISO}
+                disabled
+                className="pl-3 pr-2 py-2.5 text-xs font-semibold text-slate-600 border-r border-[#d5e7db] bg-slate-100 focus:outline-none cursor-not-allowed shrink-0 tabular-nums notranslate"
                 translate="no"
               >
-                {COUNTRY_OPTIONS.map((c) => (
+                {COUNTRY_OPTIONS.filter((c) => c.iso === DEFAULT_COUNTRY_ISO).map((c) => (
                   <option key={c.iso} value={c.iso}>
                     {`${c.iso} (${c.dialCode})`}
                   </option>
@@ -385,7 +355,6 @@ const PrimaryCropSelect = memo<PrimaryCropSelectProps>(
 
 interface RegisterStepProps {
   initialPhone: string;
-  initialCountryIso: string;
   initialRegisterData: RegisterRequestPayload | null;
   registering: boolean;
   serverError: string | null;
@@ -396,7 +365,6 @@ interface RegisterStepProps {
 const RegisterStepForm = memo<RegisterStepProps>(
   ({
     initialPhone,
-    initialCountryIso,
     initialRegisterData,
     registering,
     serverError,
@@ -406,20 +374,10 @@ const RegisterStepForm = memo<RegisterStepProps>(
     const dispatch = useAppDispatch();
     const { t } = useTranslation();
 
-    const resolvedInitIso = useMemo(() => {
-      if (initialRegisterData?.mobile) {
-        return findCountryByDialCode(initialRegisterData.mobile, initialCountryIso).iso;
-      }
-      if (initialPhone?.trim().startsWith('+')) {
-        return findCountryByDialCode(initialPhone, initialCountryIso).iso;
-      }
-      return initialCountryIso || DEFAULT_COUNTRY_ISO;
-    }, [initialCountryIso, initialPhone, initialRegisterData]);
-
     const [subStep, setSubStep] = useState<1 | 2>(1);
-    const [phoneCountryIso, setPhoneCountryIso] = useState(resolvedInitIso);
+    const [phoneCountryIso] = useState(DEFAULT_COUNTRY_ISO);
     const [mobileDigits, setMobileDigits] = useState(() =>
-      extractNationalDigits(initialRegisterData?.mobile || initialPhone, resolvedInitIso)
+      extractNationalDigits(initialRegisterData?.mobile || initialPhone, DEFAULT_COUNTRY_ISO)
     );
     const [fullName, setFullName] = useState(initialRegisterData?.full_name || '');
     const [cropId, setCropId] = useState<number>(initialRegisterData?.crop_id || 0);
@@ -575,15 +533,9 @@ const RegisterStepForm = memo<RegisterStepProps>(
 
     useEffect(() => {
       if (initialPhone) {
-        const nextIso = initialPhone.trim().startsWith('+')
-          ? findCountryByDialCode(initialPhone, initialCountryIso).iso
-          : initialCountryIso || DEFAULT_COUNTRY_ISO;
-        setPhoneCountryIso(nextIso);
-        setMobileDigits(extractNationalDigits(initialPhone, nextIso));
-      } else if (initialCountryIso) {
-        setPhoneCountryIso(initialCountryIso);
+        setMobileDigits(extractNationalDigits(initialPhone, DEFAULT_COUNTRY_ISO));
       }
-    }, [initialPhone, initialCountryIso]);
+    }, [initialPhone]);
 
     useEffect(() => {
       if (subStep === 1) {
@@ -599,51 +551,25 @@ const RegisterStepForm = memo<RegisterStepProps>(
       if (serverError) dispatch(clearAuthMessages());
     }, [dispatch, localError, serverError]);
 
-    const handlePhoneCountryChange = useCallback(
-      (e: React.ChangeEvent<HTMLSelectElement>) => {
-        const nextIso = e.target.value;
-        const nextCountryObj = findCountryByIso(nextIso);
-        setPhoneCountryIso(nextIso);
-        setMobileDigits((prev) => prev.slice(0, nextCountryObj.maxDigits));
-        setSelectedStateId(undefined);
-        setSelectedDistrictId(undefined);
-        setCustomVillageMode(false);
-        setStateName('');
-        setDistrict('');
-        setVillage('');
-        setCapturedCoords(null);
-        clearErr();
-      },
-      [clearErr]
-    );
-
     const handleRegMobileChange = useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
         const raw = e.target.value;
         let cleaned = raw.replace(/\D/g, '');
-        let activeCountry = selectedPhoneCountry;
+        const dialDigits = selectedPhoneCountry.dialCode.slice(1);
 
-        if (raw.trim().startsWith('+') && cleaned.length > 0) {
-          const matched = findCountryByDialCode(`+${cleaned}`, phoneCountryIso);
-          const dialDigits = matched.dialCode.slice(1);
-          if (cleaned.startsWith(dialDigits)) {
-            cleaned = cleaned.slice(dialDigits.length);
-            activeCountry = matched;
-            if (matched.iso !== phoneCountryIso) {
-              setPhoneCountryIso(matched.iso);
-            }
-          }
+        if (raw.trim().startsWith('+') && cleaned.startsWith(dialDigits)) {
+          cleaned = cleaned.slice(dialDigits.length);
         } else if (
           cleaned.length > selectedPhoneCountry.maxDigits &&
-          cleaned.startsWith(selectedPhoneCountry.dialCode.slice(1))
+          cleaned.startsWith(dialDigits)
         ) {
-          cleaned = cleaned.slice(selectedPhoneCountry.dialCode.slice(1).length);
+          cleaned = cleaned.slice(dialDigits.length);
         }
 
-        setMobileDigits(cleaned.slice(0, activeCountry.maxDigits));
+        setMobileDigits(cleaned.slice(0, selectedPhoneCountry.maxDigits));
         clearErr();
       },
-      [clearErr, phoneCountryIso, selectedPhoneCountry]
+      [clearErr, selectedPhoneCountry]
     );
 
     const handleCropChange = useCallback(
@@ -903,12 +829,12 @@ const RegisterStepForm = memo<RegisterStepProps>(
                 <select
                   id="reg-mobile-country-code"
                   aria-label="Registration country code"
-                  value={phoneCountryIso}
-                  onChange={handlePhoneCountryChange}
-                  className="pl-2.5 pr-1.5 py-2.5 text-xs font-semibold text-[#113E2E] border-r border-[#d5e7db] bg-[#F0F7F2] focus:outline-none cursor-pointer shrink-0 tabular-nums notranslate"
+                  value={DEFAULT_COUNTRY_ISO}
+                  disabled
+                  className="pl-2.5 pr-1.5 py-2.5 text-xs font-semibold text-slate-600 border-r border-[#d5e7db] bg-slate-100 focus:outline-none cursor-not-allowed shrink-0 tabular-nums notranslate"
                   translate="no"
                 >
-                  {COUNTRY_OPTIONS.map((c) => (
+                  {COUNTRY_OPTIONS.filter((c) => c.iso === DEFAULT_COUNTRY_ISO).map((c) => (
                     <option key={c.iso} value={c.iso}>
                       {`${c.iso} (${c.dialCode})`}
                     </option>
@@ -1638,7 +1564,6 @@ export const AuthModal: React.FC = memo(() => {
           {authStep === 'mobile' && (
             <MobileStepForm
               initialPhone={pendingPhone}
-              initialCountryIso={pendingCountryIso}
               sendingOtp={sendingOtp}
               serverError={error}
               statusMessage={statusMessage}
@@ -1649,7 +1574,6 @@ export const AuthModal: React.FC = memo(() => {
           {authStep === 'register' && (
             <RegisterStepForm
               initialPhone={pendingPhone}
-              initialCountryIso={pendingCountryIso}
               initialRegisterData={pendingRegisterData}
               registering={registering}
               serverError={error}

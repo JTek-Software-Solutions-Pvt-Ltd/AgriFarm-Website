@@ -37,7 +37,7 @@ export const AppRoutes: React.FC = memo(() => {
   // Sync URL hash and storage whenever activeTab updates
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const targetTab = normalizeActiveTab(activeTab) || 'overview';
+    const targetTab = normalizeActiveTab(activeTab) || 'landing';
     const expectedHash = `#/${targetTab}`;
     const currentHashTab = normalizeActiveTab(window.location.hash);
 
@@ -169,11 +169,9 @@ export const AppRoutes: React.FC = memo(() => {
 
     default:
       return (
-        <OverviewView
-          onNavigateTab={handleNavigateTab}
+        <LandingPageView
+          onEnterWorkspace={handleEnterWorkspace}
           onOpenDostAi={handleOpenDostAi}
-          onOpenScanCrop={handleOpenScanCrop}
-          onOpenReportOutbreak={handleOpenReportOutbreak}
         />
       );
   }

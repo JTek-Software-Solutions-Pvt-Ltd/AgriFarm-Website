@@ -110,7 +110,7 @@ export const Header: React.FC<HeaderProps> = memo(({
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
-              onClick={() => setActiveTab('overview')}
+              onClick={() => setActiveTab('landing')}
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#16c216] flex items-center justify-center shadow-sm transition-transform hover:scale-105 cursor-pointer shrink-0 overflow-hidden border border-[#129b12]/25"
               aria-label={t('common.appName')}
             >
@@ -123,7 +123,7 @@ export const Header: React.FC<HeaderProps> = memo(({
             <div className="min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => setActiveTab('overview')}
+                onClick={() => setActiveTab('landing')}
                 className="text-base sm:text-xl font-bold font-serif text-[#113e2e] tracking-tight block leading-tight text-left cursor-pointer hover:opacity-90 truncate max-w-full"
               >
                 {t('common.appName')}
@@ -145,22 +145,11 @@ export const Header: React.FC<HeaderProps> = memo(({
           </div>
         </div>
 
-        {/* Center / Right Mode Switcher: Dashboard vs Marketing Showcase */}
+        {/* Center / Right Mode Switcher: Platform Overview (Home) vs Farm Workspace */}
         <div className="hidden md:flex items-center gap-1.5 p-1 bg-white/80 border border-[#d6e5d8] rounded-xl shadow-xs shrink-0">
           <button
-            onClick={() => setActiveTab('overview')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-              activeTab !== 'landing'
-                ? 'bg-[#113e2e] text-white shadow-xs'
-                : 'text-slate-600 hover:text-[#113e2e]'
-            }`}
-          >
-            <LayoutDashboard className="w-3.5 h-3.5" />
-            <span>{t('header.farmWorkspace')}</span>
-          </button>
-          <button
             onClick={() => setActiveTab('landing')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'landing'
                 ? 'bg-[#113e2e] text-white shadow-xs'
                 : 'text-slate-600 hover:text-[#113e2e]'
@@ -168,6 +157,17 @@ export const Header: React.FC<HeaderProps> = memo(({
           >
             <Sparkles className="w-3.5 h-3.5 text-[#e5b54f]" />
             <span>{t('header.platformOverview')}</span>
+          </button>
+          <button
+            onClick={() => setActiveTab('overview')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab !== 'landing'
+                ? 'bg-[#113e2e] text-white shadow-xs'
+                : 'text-slate-600 hover:text-[#113e2e]'
+            }`}
+          >
+            <LayoutDashboard className="w-3.5 h-3.5" />
+            <span>{t('header.farmWorkspace')}</span>
           </button>
         </div>
 

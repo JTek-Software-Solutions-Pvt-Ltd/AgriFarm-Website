@@ -17,6 +17,10 @@ import {
   DEFAULT_API_HEADERS,
   getAiApiBaseUrl,
 } from '../../../shared/config/api';
+import {
+  INDIA_ONLY_ERROR_MESSAGE,
+  isLocationInIndia,
+} from '../../../shared/services/geolocation';
 
 export const WEATHER_ENDPOINTS = {
   CURRENT: '/api/weather/current',
@@ -311,6 +315,7 @@ export async function reverseGeocodeCoordinates(
   let village = '';
   let pincode = '';
   let country = '';
+  let countryCode = '';
 
   try {
     const res = await fetch(
@@ -343,12 +348,13 @@ export async function reverseGeocodeCoordinates(
       ).trim();
       pincode = String(addr.postcode || '').replace(/\s+/g, '').trim();
       country = String(addr.country || '').trim();
+      countryCode = String(addr.country_code || '').trim();
     }
   } catch {
     // Fall through to secondary reverse geocoder
   }
 
-  if (!state && !district && !village) {
+  if (!state && !district && !village && !country && !countryCode) {
     try {
       const bdcRes = await fetch(
         `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
@@ -372,22 +378,34 @@ export async function reverseGeocodeCoordinates(
         village = String(bdc?.city || bdc?.locality || '').trim();
         pincode = String(bdc?.postcode || '').replace(/\s+/g, '').trim();
         country = String(bdc?.countryName || '').trim();
+        countryCode = String(bdc?.countryCode || '').trim();
       }
     } catch {
       // Coordinate fallback below
     }
   }
 
+  if (
+    !isLocationInIndia({
+      country,
+      countryCode,
+      latitude,
+      longitude,
+    })
+  ) {
+    throw new Error(INDIA_ONLY_ERROR_MESSAGE);
+  }
+
   const label = formatLocationLabel({
     village,
     district,
     state,
-    country,
+    country: country || 'India',
     latitude,
     longitude,
   });
 
-  return { state, district, village, pincode, country, label };
+  return { state, district, village, pincode, country: country || 'India', label };
 }
 
 export async function searchLocationsByQuery(query: string): Promise<WeatherLocation[]> {
@@ -406,12 +424,23 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
   const items = await res.json();
   if (!Array.isArray(items)) return [];
 
-  return items
+  const mapped = items
     .map((item: any): WeatherLocation | null => {
       const lat = Number(item?.lat);
       const lon = Number(item?.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
       const addr = item?.address || {};
+      if (
+        !isLocationInIndia({
+          country: addr.country,
+          countryCode: addr.country_code,
+          latitude: lat,
+          longitude: lon,
+        })
+      ) {
+        return null;
+      }
+
       const state = String(addr.state || addr.region || '').trim();
       const district = String(
         addr.state_district || addr.county || addr.district || addr.city_district || ''
@@ -433,7 +462,7 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
         village,
         district,
         state,
-        country: addr.country,
+        country: addr.country || 'India',
         latitude: lat,
         longitude: lon,
       });
@@ -442,7 +471,7 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
         latitude: Number(lat.toFixed(4)),
         longitude: Number(lon.toFixed(4)),
         label,
-        country: typeof addr.country === 'string' && addr.country.trim() ? addr.country.trim() : undefined,
+        country: 'India',
         state: state || undefined,
         district: district || undefined,
         village: village || undefined,
@@ -451,6 +480,12 @@ export async function searchLocationsByQuery(query: string): Promise<WeatherLoca
       };
     })
     .filter((v): v is WeatherLocation => v !== null);
+
+  if (items.length > 0 && mapped.length === 0) {
+    throw new Error(INDIA_ONLY_ERROR_MESSAGE);
+  }
+
+  return mapped;
 }
 
 export async function geocodeAddressText(addressQuery: string): Promise<WeatherLocation | null> {

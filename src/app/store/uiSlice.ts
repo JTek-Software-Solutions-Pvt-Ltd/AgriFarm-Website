@@ -25,6 +25,7 @@ const VALID_TABS = new Set<string>([
   'notifications',
   'profile',
   'landing',
+  'home',
 ]);
 
 const TAB_ALIASES: Record<string, ActiveTab> = {
@@ -33,6 +34,7 @@ const TAB_ALIASES: Record<string, ActiveTab> = {
   diseases: 'diseases-library',
   market: 'market-prices',
   doctor: 'crop-doctor',
+  home: 'landing',
 };
 
 export function normalizeActiveTab(raw?: string | null): ActiveTab | null {
@@ -52,7 +54,7 @@ export function readTabFromUrl(): ActiveTab | null {
 }
 
 export function persistActiveTab(tab: ActiveTab): void {
-  const normalized = normalizeActiveTab(tab) || 'overview';
+  const normalized = normalizeActiveTab(tab) || 'landing';
   if (typeof window === 'undefined') return;
   try {
     sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, normalized);
@@ -73,26 +75,12 @@ function getInitialActiveTab(): ActiveTab {
     return fromUrl;
   }
 
-  if (typeof window !== 'undefined') {
-    try {
-      const fromSession = normalizeActiveTab(sessionStorage.getItem(ACTIVE_TAB_STORAGE_KEY));
-      if (fromSession) return fromSession;
-    } catch {
-      // Ignore storage access errors
-    }
-    try {
-      const fromLocal = normalizeActiveTab(localStorage.getItem(ACTIVE_TAB_STORAGE_KEY));
-      if (fromLocal) return fromLocal;
-    } catch {
-      // Ignore storage access errors
-    }
-  }
-
-  return 'overview';
+  return 'landing';
 }
 
 export interface UiState {
   activeTab: ActiveTab;
+  previousTab: ActiveTab | null;
   mobileMenuOpen: boolean;
   isAiChatOpen: boolean;
   aiSessionId: string | null;
@@ -105,6 +93,7 @@ export interface UiState {
 
 const initialState: UiState = {
   activeTab: getInitialActiveTab(),
+  previousTab: null,
   mobileMenuOpen: false,
   isAiChatOpen: false,
   aiSessionId: null,
@@ -120,7 +109,10 @@ const uiSlice = createSlice({
   initialState,
   reducers: {
     setActiveTab(state, action: PayloadAction<ActiveTab>) {
-      const nextTab = normalizeActiveTab(action.payload) || 'overview';
+      const nextTab = normalizeActiveTab(action.payload) || 'landing';
+      if (nextTab !== state.activeTab && state.activeTab !== 'profile') {
+        state.previousTab = state.activeTab;
+      }
       state.activeTab = nextTab;
       persistActiveTab(nextTab);
     },
@@ -176,5 +168,6 @@ export const {
 } = uiSlice.actions;
 
 export const selectCalendarTasks = (state: { ui: UiState }) => state.ui.calendarTasks;
+export const selectPreviousTab = (state: { ui: UiState }) => state.ui.previousTab;
 
 export default uiSlice.reducer;

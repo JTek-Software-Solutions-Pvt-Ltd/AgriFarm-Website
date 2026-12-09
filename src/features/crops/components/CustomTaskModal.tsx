@@ -3,19 +3,61 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Calendar, Plus } from 'lucide-react';
 import { CalendarTask } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppSelector } from '../../../app/store/hooks';
 import { selectAuthUser, selectCropOptionsUi, selectIsAuthenticated } from '../../auth';
-import { formatShortDateOffset } from '../../../shared/utils/dateTime';
+import {
+  formatTime24To12,
+  getLocalCurrentTimeHHMM,
+  getLocalTodayIso,
+  toIsoDateKey,
+  validateScheduledDateTimeRange,
+} from '../../../shared/utils/dateTime';
 
 interface CustomTaskModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddTask?: (task: CalendarTask) => void;
   onTaskCreated?: (task: CalendarTask) => void;
+}
+
+function getDefaultScheduleValues(now: Date = new Date()): {
+  date: string;
+  fromTime: string;
+  toTime: string;
+} {
+  const hour = now.getHours();
+  if (hour < 22) {
+    const startH = hour + 1;
+    const endH = Math.min(23, startH + 1);
+    return {
+      date: getLocalTodayIso(now),
+      fromTime: `${String(startH).padStart(2, '0')}:00`,
+      toTime: `${String(endH).padStart(2, '0')}:00`,
+    };
+  }
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return {
+    date: toIsoDateKey(tomorrow),
+    fromTime: '08:00',
+    toTime: '09:00',
+  };
+}
+
+function formatScheduledDisplayDate(dateStr: string, todayIso: string): string {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateStr;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  const formatted = d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  return dateStr === todayIso ? `Today (${formatted})` : formatted;
 }
 
 export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
@@ -29,8 +71,6 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
   const user = useAppSelector(selectAuthUser);
   const { crops: cropOptions } = useAppSelector(selectCropOptionsUi);
 
-  const defaultTiming = `Tomorrow (${formatShortDateOffset(1, false)}) • 08:00 AM`;
-
   const primaryCropName = useMemo(() => {
     if (!isAuthenticated || !user?.cropId) return null;
     return cropOptions.find((c) => c.id === user.cropId)?.label ?? null;
@@ -43,14 +83,109 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
       ? `Primary Parcel (${primaryCropName})`
       : 'Field 1 (Basmati Rice - 5.0 Acres)'
   );
-  const [timing, setTiming] = useState(defaultTiming);
+  const [taskDate, setTaskDate] = useState(() => getDefaultScheduleValues().date);
+  const [fromTime, setFromTime] = useState(() => getDefaultScheduleValues().fromTime);
+  const [toTime, setToTime] = useState(() => getDefaultScheduleValues().toTime);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [description, setDescription] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const defaults = getDefaultScheduleValues();
+    setTaskDate(defaults.date);
+    setFromTime(defaults.fromTime);
+    setToTime(defaults.toTime);
+    setScheduleError(null);
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const now = new Date();
+  const todayIso = getLocalTodayIso(now);
+  const nowHHMM = getLocalCurrentTimeHHMM(now);
+  const isTodaySelected = taskDate === todayIso;
+  const minFromTime = isTodaySelected ? nowHHMM : undefined;
+  const minToTime = isTodaySelected
+    ? fromTime && fromTime >= nowHHMM
+      ? fromTime
+      : nowHHMM
+    : fromTime || undefined;
+
+  const handleDateChange = (nextDate: string) => {
+    setScheduleError(null);
+    if (!nextDate) {
+      setScheduleError('Please select a valid date.');
+      return;
+    }
+    if (nextDate < todayIso) {
+      setScheduleError('Task date must be today or a future date.');
+      return;
+    }
+    setTaskDate(nextDate);
+    if (nextDate === todayIso) {
+      const currentNow = getLocalCurrentTimeHHMM();
+      let adjustedFrom = fromTime;
+      if (!adjustedFrom || adjustedFrom < currentNow) {
+        adjustedFrom = currentNow;
+        setFromTime(adjustedFrom);
+      }
+      if (toTime && toTime < adjustedFrom) {
+        setToTime(adjustedFrom);
+      }
+    }
+  };
+
+  const handleFromTimeChange = (nextFrom: string) => {
+    setScheduleError(null);
+    if (!nextFrom) return;
+    const currentNow = getLocalCurrentTimeHHMM();
+    if (taskDate === todayIso && nextFrom < currentNow) {
+      setScheduleError('From time must be the current time or a future time.');
+      return;
+    }
+    setFromTime(nextFrom);
+    if (toTime && toTime < nextFrom) {
+      setToTime(nextFrom);
+    }
+  };
+
+  const handleToTimeChange = (nextTo: string) => {
+    setScheduleError(null);
+    if (!nextTo) {
+      setToTime('');
+      return;
+    }
+    const currentNow = getLocalCurrentTimeHHMM();
+    if (taskDate === todayIso && nextTo < currentNow) {
+      setScheduleError('To time must be the current time or a future time.');
+      return;
+    }
+    if (fromTime && nextTo < fromTime) {
+      setScheduleError('To time cannot be earlier than From time.');
+      return;
+    }
+    setToTime(nextTo);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+
+    const validationErr = validateScheduledDateTimeRange({
+      date: taskDate,
+      fromTime,
+      toTime,
+      now: new Date(),
+    });
+    if (validationErr) {
+      setScheduleError(validationErr);
+      return;
+    }
+
+    const displayDate = formatScheduledDisplayDate(taskDate, todayIso);
+    const formattedRange = toTime
+      ? `${formatTime24To12(fromTime)} – ${formatTime24To12(toTime)}`
+      : formatTime24To12(fromTime);
 
     const newTask: CalendarTask = {
       id: `task-custom-${Date.now()}`,
@@ -68,8 +203,8 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
           ? 'Harvesting Operation'
           : 'Field Operation',
       field,
-      timing: timing.trim() || defaultTiming,
-      dueDateLabel: 'Scheduled',
+      timing: `${displayDate} • ${formattedRange}`,
+      dueDateLabel: taskDate === todayIso ? 'Due Today' : 'Scheduled',
       isCompleted: false,
       actionButtonText: t('calendar.markDone'),
     };
@@ -78,7 +213,7 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
     if (onTaskCreated) onTaskCreated(newTask);
     setTitle('');
     setDescription('');
-    setTiming(`Tomorrow (${formatShortDateOffset(1, false)}) • 08:00 AM`);
+    setScheduleError(null);
     onClose();
   };
 
@@ -168,19 +303,60 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label htmlFor="task-timing" className="block font-semibold text-slate-700 mb-1.5">
-              When
-            </label>
-            <input
-              id="task-timing"
-              type="text"
-              value={timing}
-              onChange={(e) => setTiming(e.target.value)}
-              placeholder="e.g. Tomorrow • 08:00 AM"
-              className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm text-slate-900"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="task-date" className="block font-semibold text-slate-700 mb-1.5">
+                Date *
+              </label>
+              <input
+                id="task-date"
+                type="date"
+                required
+                min={todayIso}
+                value={taskDate}
+                onChange={(e) => handleDateChange(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="task-from-time" className="block font-semibold text-slate-700 mb-1.5">
+                From Time *
+              </label>
+              <input
+                id="task-from-time"
+                type="time"
+                required
+                min={minFromTime}
+                value={fromTime}
+                onChange={(e) => handleFromTimeChange(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="task-to-time" className="block font-semibold text-slate-700 mb-1.5">
+                To Time
+              </label>
+              <input
+                id="task-to-time"
+                type="time"
+                min={minToTime}
+                value={toTime}
+                onChange={(e) => handleToTimeChange(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+              />
+            </div>
           </div>
+
+          {scheduleError && (
+            <p
+              role="alert"
+              className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2"
+            >
+              {scheduleError}
+            </p>
+          )}
 
           <div>
             <label htmlFor="task-notes" className="block font-semibold text-slate-700 mb-1.5">
