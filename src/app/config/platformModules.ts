@@ -38,7 +38,7 @@ export const PLATFORM_MODULES: PlatformModuleDefinition[] = [
     category: 'Core Operations',
     summary: 'Unified field hub bringing together your crop, live weather, mandi prices, and advisories.',
     iconName: 'overview',
-    ctaLabel: 'Open Overview',
+    ctaLabel: 'Open Dashboard',
   },
   {
     id: 'my-crops',

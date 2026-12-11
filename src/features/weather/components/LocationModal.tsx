@@ -136,7 +136,13 @@ export const LocationModal: React.FC = memo(() => {
     }
     const controller = new AbortController();
     setVillagesLoading(true);
-    fetchVillageListApi(selectedDistrictId, controller.signal)
+    fetchVillageListApi(
+      {
+        stateId: selectedStateId,
+        districtId: selectedDistrictId,
+      },
+      controller.signal
+    )
       .then((list) => {
         if (!controller.signal.aborted) {
           setVillagesList(list);
@@ -153,7 +159,7 @@ export const LocationModal: React.FC = memo(() => {
         if (!controller.signal.aborted) setVillagesLoading(false);
       });
     return () => controller.abort();
-  }, [currentLocation.village, isOpen, selectedDistrictId]);
+  }, [currentLocation.village, isOpen, selectedDistrictId, selectedStateId]);
 
   const handleClose = useCallback(() => {
     dispatch(closeLocationModal());
@@ -295,6 +301,7 @@ export const LocationModal: React.FC = memo(() => {
           : {}),
         village: village || dist.name,
         ...(selectedVillageObj?.id ? { villageId: selectedVillageObj.id } : {}),
+        ...(selectedVillageObj?.pincode ? { pincode: selectedVillageObj.pincode } : {}),
         label: formatLocationLabel({
           village: village || dist.name,
           district: dist.name,

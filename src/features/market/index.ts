@@ -6,4 +6,6 @@
 export { MarketPricesView } from './pages/MarketPricesView';
 export { useNearestMandis } from './hooks/useNearestMandis';
 export type { UseNearestMandisOptions, UseNearestMandisResult } from './hooks/useNearestMandis';
+export { useCropPriceCompare } from './hooks/useCropPriceCompare';
+export type { UseCropPriceCompareOptions, UseCropPriceCompareResult } from './hooks/useCropPriceCompare';
 export * from './services/mandiApi';

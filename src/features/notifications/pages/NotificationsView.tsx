@@ -302,9 +302,9 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   });
 
   return (
-    <div className="flex-1 flex flex-col gap-6">
+    <div className="flex-1 flex flex-col gap-4">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-100">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-100">
         <div>
           <div className="flex items-center gap-2 text-xs text-slate-500 pb-1">
             <span>{t('nav.workspace')}</span>
@@ -401,9 +401,9 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
       </div>
 
       {/* Main Content Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Live Notifications Feed */}
-        <div className="lg:col-span-8 flex flex-col gap-4">
+        <div className="lg:col-span-8 flex flex-col gap-3">
           <div className="flex items-center justify-between pb-1">
             <span className="text-base font-bold text-slate-900">Live Alerts &amp; Updates</span>
             <span className="text-xs text-slate-500 notranslate" translate="no">
@@ -536,8 +536,8 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         </div>
 
         {/* Right Rail: Live Advisory Overview & Official Helpline */}
-        <div className="lg:col-span-4 flex flex-col gap-6">
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] space-y-3">
+        <div className="lg:col-span-4 flex flex-col gap-4">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#DFEBDE] space-y-3">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="font-bold text-sm text-slate-900">Live Telemetry Summary</h3>
               <span className="text-xs text-[#175638] font-semibold">{location.label}</span>
@@ -577,7 +577,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             )}
           </div>
 
-          <div className="bg-[#F8FAF7] rounded-2xl p-6 border border-[#DFEBDE] space-y-3">
+          <div className="bg-[#F8FAF7] rounded-2xl p-4 sm:p-5 border border-[#DFEBDE] space-y-3">
             <h3 className="font-bold text-sm text-slate-900 pb-2 border-b border-slate-200/60">
               24x7 Kisan Helplines
             </h3>

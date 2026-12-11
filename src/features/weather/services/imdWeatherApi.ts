@@ -13,7 +13,7 @@ import {
   UserProfile,
   WeatherLocation,
 } from '../../../shared/types';
-import { getImdApiBaseUrl } from '../../../shared/config/api';
+import { apiFetch, getImdApiBaseUrl } from '../../../shared/config/api';
 import { getAuthHeaders, getStoredJwt } from '../../auth/utils/jwt';
 
 export const IMD_WEATHER_ENDPOINTS = {
@@ -59,11 +59,15 @@ async function fetchImdJson<T>(url: string, signal?: AbortSignal): Promise<{
   data: T[];
 }> {
   const headers = requireAuthHeaders();
-  const res = await fetch(url, {
-    method: 'GET',
-    headers,
-    signal,
-  });
+  const res = await apiFetch(
+    url,
+    {
+      method: 'GET',
+      headers,
+      signal,
+    },
+    'api'
+  );
 
   const json = await res.json().catch(() => null);
   if (!res.ok || !json || json.success !== true || !Array.isArray(json.data) || json.data.length === 0) {

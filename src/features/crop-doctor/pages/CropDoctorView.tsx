@@ -302,10 +302,10 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
   const pouchesReq = Math.ceil(strepReq / 6);
 
   return (
-    <div className="flex-1 flex flex-col gap-6">
+    <div className="flex-1 flex flex-col gap-4">
 
       {/* Header & Meta */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-1">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <span>{t('nav.workspace')}</span>
@@ -380,10 +380,10 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
       </div>
 
       {/* Primary Scanner Area (Interactive Dropzone) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-12 bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] flex flex-col justify-between">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-12 bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#DFEBDE] flex flex-col justify-between">
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
               <div>
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-100/90 text-[#113E2E] border border-emerald-300 mb-2 text-[11px] font-bold shadow-xs tracking-wider">
                   <span className="material-symbols-outlined notranslate text-[15px] animate-pulse text-[#1B6F49] select-none" translate="no" aria-hidden="true">electric_bolt</span>
@@ -401,7 +401,7 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
             {/* Dropzone Container */}
             <div
               onClick={onOpenScanModal}
-              className="group relative rounded-2xl p-8 sm:p-10 text-center bg-gradient-to-br from-emerald-50 via-white to-emerald-50/70 border-2 border-dashed border-[#1B6F49] hover:border-[#113E2E] hover:shadow-md transition-all cursor-pointer shadow-xs relative overflow-hidden"
+              className="group relative rounded-2xl p-6 sm:p-8 text-center bg-gradient-to-br from-emerald-50 via-white to-emerald-50/70 border-2 border-dashed border-[#1B6F49] hover:border-[#113E2E] hover:shadow-md transition-all cursor-pointer shadow-xs relative overflow-hidden"
             >
               <div className="absolute -right-12 -top-12 w-36 h-36 bg-emerald-200/30 rounded-full blur-2xl pointer-events-none"></div>
               <div className="absolute -left-12 -bottom-12 w-36 h-36 bg-emerald-300/20 rounded-full blur-2xl pointer-events-none"></div>
@@ -474,8 +474,8 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
       </div>
 
       {/* Active Diagnostic Case Study: Pro Diagnosis Suite */}
-      <div className="bg-white rounded-3xl p-6 lg:p-8 shadow-sm border border-[#DFEBDE]">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-6 gap-4 border-b border-slate-100">
+      <div className="bg-white rounded-3xl p-4 sm:p-6 shadow-sm border border-[#DFEBDE]">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-4 gap-3 border-b border-slate-100">
           <div>
             <div className="flex items-center gap-2 text-xs text-slate-500 pb-1">
               {isAuthenticated && user ? (
@@ -527,9 +527,9 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
         </div>
 
         {/* Diagnostic Details Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-4">
           {/* Visual Inspection Panel */}
-          <div className="lg:col-span-4 flex flex-col gap-4">
+          <div className="lg:col-span-4 flex flex-col gap-3.5">
             <div className="relative rounded-2xl overflow-hidden shadow-sm bg-slate-100 aspect-[4/3] ring-2 ring-emerald-600/30">
               <img className="w-full h-full object-cover" src={selectedCase.image} alt={selectedCase.name} />
 
@@ -601,10 +601,10 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
           </div>
 
           {/* Treatment & Prescription Panel */}
-          <div className="lg:col-span-8 flex flex-col justify-between gap-6">
+          <div className="lg:col-span-8 flex flex-col justify-between gap-4">
             <div>
               {/* Tabbed Prescription Modules */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mb-4">
                 {/* Chemical Protocol Card */}
                 <div className="p-5 rounded-2xl bg-[#F8FAF7] border border-[#DFEBDE] flex flex-col justify-between">
                   <div>
@@ -731,7 +731,7 @@ export const CropDoctorView: React.FC<CropDoctorViewProps> = ({
       </div>
 
       {/* Dynamic Agronomist & KVK Scientist Fast-Connect Dock */}
-      <div className="p-6 rounded-3xl bg-[#E8EFE5] border border-emerald-200/80 flex flex-col md:flex-row items-center justify-between gap-6 shadow-sm">
+      <div className="p-4 sm:p-5 rounded-3xl bg-[#E8EFE5] border border-emerald-200/80 flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-4 min-w-0">
           <div className="w-14 h-14 rounded-full bg-[#113E2E] overflow-hidden shrink-0 shadow-sm ring-2 ring-emerald-600/30 flex items-center justify-center text-white font-bold text-sm">
             {!avatarFailed ? (

@@ -321,10 +321,19 @@ export function formatTime24To12(hhmm: string): string {
   return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
 }
 
+export function addDaysToIsoDate(isoDate: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  const dt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days);
+  return toIsoDateKey(dt);
+}
+
 export function validateFromToDateRange(options: {
   fromDate: string;
   toDate: string;
   allowPastFrom?: boolean;
+  allowPastTo?: boolean;
+  strictAfter?: boolean;
   now?: Date;
   fromLabel?: string;
   toLabel?: string;
@@ -333,6 +342,8 @@ export function validateFromToDateRange(options: {
     fromDate,
     toDate,
     allowPastFrom = false,
+    allowPastTo = false,
+    strictAfter = false,
     now = new Date(),
     fromLabel = 'From date',
     toLabel = 'To date',
@@ -342,11 +353,16 @@ export function validateFromToDateRange(options: {
   if (!allowPastFrom && fromDate && fromDate < todayIso) {
     return `${fromLabel} must be today or a future date.`;
   }
-  if (toDate && toDate < todayIso) {
+  if (!allowPastTo && toDate && toDate < todayIso) {
     return `${toLabel} must be today or a future date.`;
   }
-  if (fromDate && toDate && toDate < fromDate) {
-    return `${toLabel} cannot be earlier than ${fromLabel}.`;
+  if (fromDate && toDate) {
+    if (strictAfter && toDate <= fromDate) {
+      return `${toLabel} must be after ${fromLabel}.`;
+    }
+    if (!strictAfter && toDate < fromDate) {
+      return `${toLabel} cannot be earlier than ${fromLabel}.`;
+    }
   }
   return null;
 }
@@ -436,5 +452,25 @@ export function formatMandiUpdatedRelative(
   if (diffDays === 1) return 'Updated yesterday';
   if (diffDays > 1) return `Updated ${diffDays} days ago`;
   return null;
+}
+
+export function formatMandiCompareRefLabel(
+  marketDate?: string | null,
+  previousMarketDate?: string | null
+): string {
+  const current = parseMandiDateValue(marketDate);
+  const previous = parseMandiDateValue(previousMarketDate);
+  if (current && previous) {
+    const curDay = new Date(current.getFullYear(), current.getMonth(), current.getDate());
+    const prevDay = new Date(previous.getFullYear(), previous.getMonth(), previous.getDate());
+    const diffDays = Math.round((curDay.getTime() - prevDay.getTime()) / 86_400_000);
+    if (diffDays === 1) return 'vs yesterday';
+    if (diffDays === 0) return 'vs same day';
+  }
+  const formattedPrev = previousMarketDate ? formatMandiMarketDate(previousMarketDate) : '';
+  if (formattedPrev && formattedPrev !== '—') {
+    return `vs ${formattedPrev}`;
+  }
+  return 'vs yesterday';
 }
 

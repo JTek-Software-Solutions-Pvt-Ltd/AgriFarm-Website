@@ -89,6 +89,7 @@ export interface UiState {
   isScanModalOpen: boolean;
   isCustomTaskModalOpen: boolean;
   isReportModalOpen: boolean;
+  isAddFarmModalOpen: boolean;
   calendarTasks: CalendarTask[];
 }
 
@@ -103,6 +104,7 @@ const initialState: UiState = {
   isScanModalOpen: false,
   isCustomTaskModalOpen: false,
   isReportModalOpen: false,
+  isAddFarmModalOpen: false,
   calendarTasks: buildDynamicCalendarTasks(),
 };
 
@@ -150,6 +152,9 @@ const uiSlice = createSlice({
     setReportModalOpen(state, action: PayloadAction<boolean>) {
       state.isReportModalOpen = action.payload;
     },
+    setAddFarmModalOpen(state, action: PayloadAction<boolean>) {
+      state.isAddFarmModalOpen = action.payload;
+    },
     addCalendarTask(state, action: PayloadAction<CalendarTask>) {
       state.calendarTasks.unshift(action.payload);
     },
@@ -171,6 +176,7 @@ export const {
   setScanModalOpen,
   setCustomTaskModalOpen,
   setReportModalOpen,
+  setAddFarmModalOpen,
   addCalendarTask,
   toggleCalendarTask,
 } = uiSlice.actions;

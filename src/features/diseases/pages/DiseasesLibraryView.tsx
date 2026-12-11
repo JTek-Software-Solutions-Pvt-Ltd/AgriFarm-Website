@@ -74,9 +74,9 @@ export const DiseasesLibraryView: React.FC<DiseasesLibraryViewProps> = ({
   }, [searchQuery, selectedCrop, selectedSeverity]);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-4 animate-in fade-in duration-300">
       {/* Breadcrumb & Header Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-[#e5ebe7]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2 border-b border-[#e5ebe7]">
         <div className="flex items-center gap-2 text-slate-500 text-xs">
           <span onClick={() => setActiveTab('overview')} className="hover:text-emerald-900 cursor-pointer">
             {t('nav.overview')}
@@ -87,10 +87,10 @@ export const DiseasesLibraryView: React.FC<DiseasesLibraryViewProps> = ({
       </div>
 
       {/* Header Banner */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 bg-white p-6 sm:p-7 rounded-3xl border border-[#d2e5d7] shadow-xs">
-        <div className="space-y-2 max-w-2xl">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#113e2e] tracking-tight">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 bg-white p-4 sm:p-5 rounded-3xl border border-[#d2e5d7] shadow-xs">
+        <div className="space-y-1.5 max-w-2xl">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#113e2e] tracking-tight">
               {t('diseases.title')}
             </h1>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold border border-amber-200">
@@ -196,7 +196,7 @@ export const DiseasesLibraryView: React.FC<DiseasesLibraryViewProps> = ({
       </div>
 
       {/* Featured Outbreak Warning Box */}
-      <div className="p-5 sm:p-6 rounded-3xl bg-amber-50/90 border border-amber-300 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+      <div className="p-4 sm:p-5 rounded-3xl bg-amber-50/90 border border-amber-300 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-start gap-4">
           <div className="w-12 h-12 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
             <AlertTriangle className="w-6 h-6 animate-pulse" />
@@ -362,7 +362,7 @@ export const DiseasesLibraryView: React.FC<DiseasesLibraryViewProps> = ({
       </div>
 
       {/* Disease Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredDiseases.map((disease) => (
           <article
             key={disease.id}
@@ -533,9 +533,9 @@ export const DiseasesLibraryView: React.FC<DiseasesLibraryViewProps> = ({
       )}
 
       {/* 2-Column Agronomic Support Banners */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
         {/* Banner 1: AI Instant Diagnosis */}
-        <div className="p-6 rounded-3xl bg-[#113e2e] text-white flex flex-col justify-between gap-5 shadow-xs">
+        <div className="p-4 sm:p-5 rounded-3xl bg-[#113e2e] text-white flex flex-col justify-between gap-4 shadow-xs">
           <div className="flex items-start gap-4">
             <div className="w-12 h-12 rounded-2xl bg-white/10 text-[#e5b54f] flex items-center justify-center shrink-0">
               <Camera className="w-6 h-6" />
@@ -563,7 +563,7 @@ export const DiseasesLibraryView: React.FC<DiseasesLibraryViewProps> = ({
         </div>
 
         {/* Banner 2: Krishi Vigyan Kendra Helpline */}
-        <div className="p-6 rounded-3xl bg-white border border-[#e5ebe7] flex flex-col justify-between gap-5 shadow-xs">
+        <div className="p-4 sm:p-5 rounded-3xl bg-white border border-[#e5ebe7] flex flex-col justify-between gap-4 shadow-xs">
           <div className="flex items-start gap-4">
             <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
               <PhoneCall className="w-6 h-6 text-[#7e5700]" />

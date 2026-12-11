@@ -148,7 +148,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
       className="bg-white rounded-2xl border border-[#DFEBDE] shadow-sm overflow-hidden"
     >
       {/* Header & Interactive Stage Controls */}
-      <div className="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span>AI Agronomic Weather Advisory</span>
@@ -228,7 +228,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
 
       {/* Loading Skeleton (Initial Load) */}
       {loading && !advisory && (
-        <div className="p-6 space-y-5" aria-busy="true">
+        <div className="p-4 sm:p-5 space-y-4" aria-busy="true">
           <div className="flex items-center gap-2 text-xs text-slate-600 font-medium">
             <span className="material-symbols-outlined notranslate text-base text-[#175638] animate-spin" translate="no">
               progress_activity
@@ -253,7 +253,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
       {error && (
         <div
           role="alert"
-          className="px-6 py-4 bg-red-50/70 border-b border-red-100 flex flex-wrap items-center justify-between gap-3 text-xs text-red-800"
+          className="px-4 sm:px-5 py-3.5 bg-red-50/70 border-b border-red-100 flex flex-wrap items-center justify-between gap-3 text-xs text-red-800"
         >
           <div className="flex items-center gap-2 font-medium">
             <span className="material-symbols-outlined notranslate text-base text-red-700" translate="no">
@@ -275,7 +275,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
       {advisory && (
         <div>
           {/* Summary & Refresh Cadence Bar */}
-          <div className="px-6 py-4 bg-[#F8FAF7] border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3.5 bg-[#F8FAF7] border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <p className="text-xs text-slate-700 leading-relaxed max-w-4xl">
               <span className="font-semibold text-slate-900">Advisory Summary: </span>
               {advisory.advisory.summary}
@@ -287,7 +287,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
           </div>
 
           {/* Segmented Section Tabs */}
-          <div className="px-6 pt-4 pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 pt-3.5 pb-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
               <button
                 type="button"
@@ -357,7 +357,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
 
           {/* Tab 1: Farmer Action Plan */}
           {activeTab === 'plan' && (
-            <div className="p-6 space-y-5">
+            <div className="p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1 p-1 bg-[#F8FAF7] border border-[#DFEBDE] rounded-xl">
                   <button
@@ -450,7 +450,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
 
           {/* Tab 2: Weather Alerts */}
           {activeTab === 'alerts' && (
-            <div className="p-6">
+            <div className="p-4 sm:p-5">
               {alerts.length > 0 ? (
                 <div className="divide-y divide-slate-100">
                   {alerts.map((alert, idx) => {
@@ -528,8 +528,8 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
 
           {/* Tab 3: Agronomic Guidance */}
           {activeTab === 'guidance' && (
-            <div className="p-6 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
                 <div className="space-y-2 pb-4 border-b border-slate-100">
                   <h3 className="text-sm font-bold text-slate-900">Crop Protection</h3>
                   <ul className="space-y-2 text-xs text-slate-700 leading-relaxed">
@@ -632,8 +632,8 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
 
           {/* Tab 4: Crop Identity & Suitability */}
           {activeTab === 'crop' && (
-            <div className="p-6 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pb-5 border-b border-slate-100">
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pb-4 border-b border-slate-100">
                 <div className="space-y-2">
                   <h3 className="text-sm font-bold text-slate-900">Crop &amp; Field Context</h3>
                   <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
@@ -732,7 +732,7 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
               </div>
 
               {(suitableCrops.length > 0 || alternativeCrops.length > 0) ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 mb-2">Suitable Crops</h3>
                     {suitableCrops.length > 0 ? (
@@ -790,8 +790,8 @@ export const WeatherAdvisorySection: React.FC<WeatherAdvisorySectionProps> = mem
 
           {/* Tab 5: Forecast Snapshot & Data Quality */}
           {activeTab === 'quality' && (
-            <div className="p-6 space-y-5">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-5 border-b border-slate-100 text-xs">
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 pb-4 border-b border-slate-100 text-xs">
                 <div>
                   <span className="text-slate-500 block">Current / Apparent</span>
                   <span className="text-sm font-bold text-slate-900 tabular-nums notranslate mt-0.5 block" translate="no">

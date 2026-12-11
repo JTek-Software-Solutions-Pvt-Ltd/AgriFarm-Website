@@ -30,7 +30,11 @@ import {
 import { useWeatherAdvisorySync } from '../../weather/hooks/useWeatherAdvisorySync';
 import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import { useNearestMandis } from '../../market/hooks/useNearestMandis';
-import { formatFarmHoldingAcres } from '../../../shared/utils/dateTime';
+import { useCropPriceCompare } from '../../market/hooks/useCropPriceCompare';
+import {
+  formatFarmHoldingAcres,
+  formatMandiCompareRefLabel,
+} from '../../../shared/utils/dateTime';
 import heroFarmerImg from '../../../Assets/images/hero_farmer_previous.jpg';
 import heroFarmlandFallbackImg from '../../../Assets/images/hero_indian_farmland_1796817621328.jpg';
 import {
@@ -151,7 +155,21 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
     waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
   });
 
+  const { comparisons: priceComparisons, compareByMandiId } = useCropPriceCompare({
+    cropId: activeCropId,
+    days: 2,
+    stateId: resolvedStateId,
+    districtId: resolvedDistrictId,
+    enabled: activeCropId > 0,
+    waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
+    fallbackToWiderWindow: true,
+  });
+
   const topMandi = nearestMandis[0] ?? null;
+  const topCompare =
+    (topMandi ? compareByMandiId.get(topMandi.mandi_id) : undefined) ??
+    priceComparisons[0] ??
+    null;
   const activeImdWarnings = useMemo(() => getActiveImdWarningEntries(imdWarnings), [imdWarnings]);
   const topWeatherAlert = advisory?.advisory?.weather_alerts?.[0] ?? null;
   const advisoryAlertsCount = advisory?.advisory?.weather_alerts?.length ?? 0;
@@ -232,11 +250,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
   return (
     <div className="flex-1 w-full bg-[#F3F6F1]">
       {/* Hero Section: Real-Time Regional Overview */}
-      <section className="pt-8 pb-12 lg:pt-12 lg:pb-16">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
+      <section className="pt-5 pb-8 lg:pt-8 lg:pb-10">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
             {/* Left Column: Core Proposition & Actions */}
-            <div className="lg:col-span-6 flex flex-col justify-center space-y-6 text-left">
+            <div className="lg:col-span-6 flex flex-col justify-center space-y-4 text-left">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600">
                 <span className="font-semibold text-[#175638]">India Agricultural Workspace</span>
                 <span aria-hidden="true">·</span>
@@ -414,11 +432,11 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                     <TrendingUp className="w-5 h-5" />
                   </span>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-bold text-[#113E2E] truncate">
                         {topMandi
                           ? topMandi.crop_name || activeCropName || 'Nearest Mandi'
-                          : 'Mandi Price Live'}
+                          : topCompare?.crop_name || 'Mandi Price Live'}
                       </span>
                       <span
                         className="bg-[#e6f6ec] text-[#115e3b] px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums shrink-0 notranslate"
@@ -428,17 +446,45 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                           ? `₹${topMandi.modal_price.toLocaleString('en-IN')}/${
                               topMandi.price_unit === 'Quintal' ? 'qtl' : topMandi.price_unit
                             }`
-                          : mandisLoading
-                            ? 'Syncing...'
-                            : 'Compare'}
+                          : topCompare
+                            ? `₹${topCompare.modal_price.toLocaleString('en-IN')}/qtl`
+                            : mandisLoading
+                              ? 'Syncing...'
+                              : 'Compare'}
                       </span>
+                      {topCompare &&
+                        topCompare.price_difference !== null &&
+                        topCompare.price_trend !== 'NO_PREVIOUS_DATA' && (
+                          <span
+                            className={`text-[10px] font-bold tabular-nums shrink-0 ${
+                              topCompare.price_trend === 'INCREASED' || topCompare.price_difference > 0
+                                ? 'text-[#175638]'
+                                : topCompare.price_trend === 'DECREASED' || topCompare.price_difference < 0
+                                  ? 'text-red-700'
+                                  : 'text-slate-600'
+                            }`}
+                          >
+                            {topCompare.price_difference > 0
+                              ? '↑ +'
+                              : topCompare.price_difference < 0
+                                ? '↓ -'
+                                : '⇄ '}
+                            ₹{Math.abs(topCompare.price_difference).toLocaleString('en-IN')}{' '}
+                            {formatMandiCompareRefLabel(
+                              topCompare.market_date,
+                              topCompare.previous_market_date
+                            )}
+                          </span>
+                        )}
                     </div>
                     <p className="text-[11px] text-slate-600 truncate mt-0.5">
                       {topMandi
                         ? `${topMandi.mandi_name} · ${topMandi.district_name}${
                             topMandi.market_date ? ` (${topMandi.market_date})` : ''
                           }`
-                        : `Live APMC rates near ${activeDistrict}`}
+                        : topCompare
+                          ? `${topCompare.mandi_name} · ${topCompare.district_name} (${topCompare.market_date})`
+                          : `Live APMC rates near ${activeDistrict}`}
                     </p>
                   </div>
                 </button>
@@ -449,9 +495,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       </section>
 
       {/* Dynamic Workspace Modules Showcase (automatically reflects PLATFORM_MODULES registry) */}
-      <section className="py-12 bg-white border-y border-[#dce7de]">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-3xl mb-10 space-y-2">
+      <section className="py-8 sm:py-10 bg-white border-y border-[#dce7de]">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6">
+          <div className="max-w-3xl mb-6 space-y-1.5">
             <div className="text-xs font-semibold text-[#175638]">
               Workspace Architecture · {PLATFORM_MODULES.length} Integrated Modules
             </div>
@@ -461,7 +507,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             <p className="text-sm text-slate-600">{t('landing.featuresSub')}</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {PLATFORM_MODULES.map((mod) => {
               const liveMeta = getModuleLiveMeta(mod.id);
               return (
@@ -469,7 +515,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
                   key={mod.id}
                   type="button"
                   onClick={() => onEnterWorkspace(mod.id)}
-                  className="bg-[#F8FAF7] border border-[#dce7de] rounded-2xl p-5 hover:bg-white hover:border-[#175638]/50 transition text-left cursor-pointer group flex flex-col justify-between space-y-4"
+                  className="bg-[#F8FAF7] border border-[#dce7de] rounded-2xl p-4 hover:bg-white hover:border-[#175638]/50 transition text-left cursor-pointer group flex flex-col justify-between space-y-3"
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
@@ -501,7 +547,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             <button
               type="button"
               onClick={onOpenDostAi}
-              className="bg-[#F2F8F4] border border-[#cbe2d1] rounded-2xl p-5 hover:bg-white hover:border-[#175638]/50 transition text-left cursor-pointer group flex flex-col justify-between space-y-4"
+              className="bg-[#F2F8F4] border border-[#cbe2d1] rounded-2xl p-4 hover:bg-white hover:border-[#175638]/50 transition text-left cursor-pointer group flex flex-col justify-between space-y-3"
             >
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
@@ -529,9 +575,9 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       </section>
 
       {/* Live Real-Data Telemetry Strip (Replaces static impact counters) */}
-      <section className="py-12 bg-[#113E2E] text-white">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-8">
+      <section className="py-8 bg-[#113E2E] text-white">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
             <div className="space-y-1">
               <p className="text-3xl sm:text-4xl font-bold font-serif text-[#E5B54F] tabular-nums">
                 {PLATFORM_MODULES.length}
@@ -569,8 +615,8 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       </section>
 
       {/* Bottom CTA */}
-      <section className="py-12 bg-white border-t border-[#dce7de]">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6">
+      <section className="py-8 bg-white border-t border-[#dce7de]">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="space-y-1.5 text-center md:text-left">
             <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[#113E2E]">
               {t('landing.ctaHeading')}

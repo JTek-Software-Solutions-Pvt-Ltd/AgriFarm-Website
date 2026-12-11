@@ -3,60 +3,147 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>
-      SiraHub - Your Farm Companion | Smarter Farming for a Brighter Tomorrow
-    </title>
-    <meta
-      name="description"
-      content="AI-powered agricultural companion for Indian farmers with real-time mandi prices, hyper-local weather intelligence, crop diagnostics, and seasonal planning."
-    />
+    <title>SiraHub - Your Farm Companion | Smarter Farming for a Brighter Tomorrow</title>
+    <meta name="description" content="AI-powered agricultural companion for Indian farmers with real-time mandi prices, hyper-local weather intelligence, crop diagnostics, and seasonal planning." />
     <meta property="og:title" content="SiraHub - Your Farm Companion" />
-    <meta
-      property="og:description"
-      content="AI-powered agricultural companion for Indian farmers with real-time mandi prices, hyper-local weather intelligence, crop diagnostics, and seasonal planning."
-    />
+    <meta property="og:description" content="AI-powered agricultural companion for Indian farmers with real-time mandi prices, hyper-local weather intelligence, crop diagnostics, and seasonal planning." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/png" href="/src/Assets/Sira_hub.png" />
+    <link rel="apple-touch-icon" href="/src/Assets/Sira_hub.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;0,900;1,300;1,400&family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,600&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
-      rel="stylesheet"
-    />
-    <link
-      rel="icon"
-      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌾</text></svg>"
-    />
+    <link href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;0,900;1,300;1,400&family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,600&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+    <style>
+      /* Completely suppress Google Translate banner frame, toolbar, and hover tooltips */
+      .goog-te-banner-frame,
+      .goog-te-banner-frame.skiptranslate,
+      iframe.goog-te-banner-frame,
+      iframe.skiptranslate,
+      iframe[class*="goog-te-banner"],
+      iframe[class*="skiptranslate"],
+      iframe[class*="VIpgJd"],
+      iframe[id*=":1."],
+      iframe[id*=":2."],
+      iframe[id*="goog"],
+      div.skiptranslate:has(iframe),
+      .VIpgJd-ZVi9od-ORHb-Oxf9ae,
+      .VIpgJd-ZVi9od-aZ2wEe-wOHMyf,
+      .VIpgJd-ZVi9od-xl07Ob-Oxf9ae,
+      .goog-tooltip,
+      .goog-tooltip:hover,
+      #goog-gt-tt,
+      .goog-te-balloon-frame {
+        display: none !important;
+        visibility: hidden !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        max-height: 0 !important;
+        width: 0 !important;
+        max-width: 0 !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        border: 0 !important;
+        position: absolute !important;
+        top: -9999px !important;
+        left: -9999px !important;
+        z-index: -99999 !important;
+      }
+
+      html, body {
+        top: 0px !important;
+        position: static !important;
+        margin-top: 0px !important;
+        padding-top: 0px !important;
+      }
+
+      body {
+        top: 0px !important;
+        position: static !important;
+      }
+
+      font[style] {
+        background-color: transparent !important;
+        box-shadow: none !important;
+      }
+
+      .goog-text-highlight {
+        background-color: transparent !important;
+        box-shadow: none !important;
+      }
+
+      #google_translate_element {
+        display: none !important;
+        visibility: hidden !important;
+        position: absolute !important;
+        left: -9999px !important;
+        top: -9999px !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+    </style>
   </head>
   <body>
-    <div
-      id="google_translate_element"
-      style="display: none; position: absolute; left: -9999px"
-    ></div>
+    <div id="google_translate_element" style="display:none;position:absolute;left:-9999px;top:-9999px;width:0;height:0;"></div>
     <div id="root"></div>
     <script type="text/javascript">
-      window.googleTranslateElementInit = function () {
-        if (window.google && window.google.translate) {
-          new window.google.translate.TranslateElement(
-            {
-              pageLanguage: "en",
-              autoDisplay: false,
-            },
-            "google_translate_element",
+      function cleanGoogleTranslateUI() {
+        try {
+          if (document.body) {
+            if (document.body.style.top && document.body.style.top !== '0px') {
+              document.body.style.setProperty('top', '0px', 'important');
+            }
+            if (document.body.style.position && document.body.style.position !== 'static') {
+              document.body.style.setProperty('position', 'static', 'important');
+            }
+          }
+          if (document.documentElement && document.documentElement.style.top && document.documentElement.style.top !== '0px') {
+            document.documentElement.style.setProperty('top', '0px', 'important');
+          }
+          var frames = document.querySelectorAll(
+            'iframe.goog-te-banner-frame, iframe.skiptranslate, iframe[class*="VIpgJd"], iframe[id*=":1."], iframe[id*=":2."]'
           );
+          for (var i = 0; i < frames.length; i++) {
+            frames[i].style.setProperty('display', 'none', 'important');
+            frames[i].style.setProperty('visibility', 'hidden', 'important');
+            frames[i].style.setProperty('height', '0px', 'important');
+            frames[i].style.setProperty('width', '0px', 'important');
+            frames[i].style.setProperty('opacity', '0', 'important');
+            frames[i].style.setProperty('pointer-events', 'none', 'important');
+          }
+        } catch (e) {
+          // ignore
         }
+      }
+
+      window.googleTranslateElementInit = function() {
+        if (window.google && window.google.translate) {
+          new window.google.translate.TranslateElement({
+            pageLanguage: 'en',
+            autoDisplay: false
+          }, 'google_translate_element');
+        }
+        cleanGoogleTranslateUI();
       };
+
+      if (typeof MutationObserver !== 'undefined') {
+        var observer = new MutationObserver(function() {
+          cleanGoogleTranslateUI();
+        });
+        observer.observe(document.documentElement, {
+          attributes: true,
+          childList: true,
+          subtree: true,
+          attributeFilter: ['style', 'class']
+        });
+      }
+      setInterval(cleanGoogleTranslateUI, 200);
     </script>
-    <script
-      type="text/javascript"
-      src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"
-      async
-      defer
-    ></script>
+    <script type="text/javascript" src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" async defer></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
+

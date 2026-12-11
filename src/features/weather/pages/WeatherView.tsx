@@ -490,7 +490,7 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
   }, [current?.time, lastFetchedAt]);
 
   return (
-    <div className="flex-1 flex flex-col gap-6">
+    <div className="flex-1 flex flex-col gap-4">
       {(actionNotice || gpsError) && (
         <div
           key={gpsError || actionNotice || 'notice'}
@@ -841,11 +841,11 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
       </div> */}
 
       {/* Bento Grid: Live Telemetry & Microclimate Radar */}
-      <div className="gap-6">
+      <div className="gap-4">
         {/* Left Column: 6 Live Weather Telemetry Cards */}
-        <div className="flex flex-col gap-6">
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE]">
-            <div className="flex items-center justify-between mb-6 gap-3">
+        <div className="flex flex-col gap-4">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#DFEBDE]">
+            <div className="flex items-center justify-between mb-4 gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   <span>Live Weather Telemetry — </span>
@@ -1018,7 +1018,7 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
             </div>
 
             {/* Live 24h Temperature Stability Profile Sparkline */}
-            <div className="mt-6 pt-5 border-t border-slate-100 bg-[#F8FAF7] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="mt-4 pt-4 border-t border-slate-100 bg-[#F8FAF7] rounded-xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#113E2E]">
                   <span className="material-symbols-outlined notranslate text-lg" translate="no">ssid_chart</span>
@@ -1107,8 +1107,8 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
       </div>
 
       {/* 24-Hour Spray Drift & Wind Matrix (/api/weather/hourly) */}
-      <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE]">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+      <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#DFEBDE]">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">
               {t('weather.sprayIndexTitle')} · <span key={location.label}>{location.label}</span>
@@ -1178,8 +1178,8 @@ export const WeatherView: React.FC<WeatherViewProps> = memo(({
       </div>
 
       {/* 7-Day Agronomic Forecast Table (/api/weather/forecast) */}
-      <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE]">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+      <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#DFEBDE]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
             <h2 className="text-base font-bold text-slate-900">
               {t('weather.tenDayTitle')} · <span key={location.label}>{location.label}</span>

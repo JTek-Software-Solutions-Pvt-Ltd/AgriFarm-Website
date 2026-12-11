@@ -14,6 +14,7 @@ import {
   normalizeActiveTab,
   openAiChatWithSession,
   setActiveTab,
+  setAddFarmModalOpen,
   setAiChatOpen,
   setCustomTaskModalOpen,
   setMobileMenuOpen,
@@ -22,6 +23,7 @@ import {
   setScanModalOpen,
 } from '../store/uiSlice';
 import {
+  AddFarmModal,
   AuthModal,
   fetchCropList,
   fetchUserProfile,
@@ -56,6 +58,7 @@ const GlobalModals = memo(() => {
   const isScanModalOpen = useAppSelector((state) => state.ui.isScanModalOpen);
   const isCustomTaskModalOpen = useAppSelector((state) => state.ui.isCustomTaskModalOpen);
   const isReportModalOpen = useAppSelector((state) => state.ui.isReportModalOpen);
+  const isAddFarmModalOpen = useAppSelector((state) => state.ui.isAddFarmModalOpen);
 
   const handleOpenAiChatFromWelcome = useCallback(
     (sessionId?: string | null, welcomeMessage?: string | null) =>
@@ -111,6 +114,11 @@ const GlobalModals = memo(() => {
       <ReportOutbreakModal
         isOpen={isReportModalOpen}
         onClose={() => dispatch(setReportModalOpen(false))}
+      />
+
+      <AddFarmModal
+        isOpen={isAddFarmModalOpen}
+        onClose={() => dispatch(setAddFarmModalOpen(false))}
       />
 
       <LanguageSelectorModal />
@@ -186,7 +194,7 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
           {children}
         </main>
       ) : (
-        <div className="flex-1 max-w-[1720px] w-full mx-auto px-4 sm:px-6 lg:px-12 py-6 flex flex-col lg:flex-row gap-6 lg:gap-8">
+        <div className="flex-1 max-w-[1920px] w-full mx-auto px-3 sm:px-5 lg:px-6 py-3.5 sm:py-4 flex flex-col lg:flex-row gap-4 lg:gap-5">
           <Sidebar
             activeTab={activeTab}
             setActiveTab={handleSetActiveTab}
@@ -196,7 +204,7 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
             unreadCount={unreadCount}
           />
 
-          <main key={isAuthenticated ? 'auth' : 'guest'} className="flex-1 min-w-0 pb-16">
+          <main key={isAuthenticated ? 'auth' : 'guest'} className="flex-1 min-w-0 pb-8">
             {children}
           </main>
         </div>

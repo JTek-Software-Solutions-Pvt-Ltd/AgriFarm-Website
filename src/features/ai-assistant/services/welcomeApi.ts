@@ -6,6 +6,7 @@
 import {
   DEFAULT_API_HEADERS,
   WELCOME_API_PATH,
+  apiFetch,
   getAiApiBaseUrl,
 } from '../../../shared/config/api';
 import { WelcomeRequest, WelcomeResponse } from '../../../shared/types';
@@ -50,12 +51,16 @@ export async function fetchWelcomeApi(
 
   let res: Response;
   try {
-    res = await fetch(requestUrl, {
-      method: 'POST',
-      headers: DEFAULT_API_HEADERS,
-      body: JSON.stringify(payload),
-      signal,
-    });
+    res = await apiFetch(
+      requestUrl,
+      {
+        method: 'POST',
+        headers: DEFAULT_API_HEADERS,
+        body: JSON.stringify(payload),
+        signal,
+      },
+      'ai'
+    );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;

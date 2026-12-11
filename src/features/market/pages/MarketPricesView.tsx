@@ -22,6 +22,11 @@ import {
 } from '../../auth';
 import { selectWeatherUi } from '../../weather';
 import { useNearestMandis } from '../hooks/useNearestMandis';
+import { useCropPriceCompare } from '../hooks/useCropPriceCompare';
+import {
+  formatMandiCompareRefLabel,
+  formatMandiMarketDate,
+} from '../../../shared/utils/dateTime';
 import {
   fetchDistrictListApi,
   getCachedDistricts,
@@ -29,6 +34,9 @@ import {
 import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import {
   AlertCircle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Minus,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -108,6 +116,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [selectedCropId, setSelectedCropId] = useState<number>(() =>
     user?.cropId && user.cropId > 0 ? user.cropId : 0
   );
+  const [compareDays, setCompareDays] = useState<number>(2);
   const hasManualCropSelectionRef = useRef(false);
 
   const [manualDistrictsList, setManualDistrictsList] = useState<LocationDistrictItem[]>([]);
@@ -243,6 +252,24 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       (isAuthenticated && resolvedAuthUserId === null),
   });
 
+  const {
+    comparisons: priceComparisons,
+    compareByMandiId,
+    loading: compareLoading,
+    error: compareError,
+    infoMessage: compareInfoMessage,
+    refetch: refetchCompare,
+  } = useCropPriceCompare({
+    cropId: selectedCropId,
+    days: compareDays,
+    stateId: effectiveStateId,
+    districtId: effectiveDistrictId,
+    enabled: selectedCropId > 0,
+    waitingForDeps:
+      (!hasManualLocation && resolvingDefaultLocation) ||
+      (isAuthenticated && resolvedAuthUserId === null),
+  });
+
   const mandisNotFound = !mandisLoading && !mandisError && nearestMandis.length === 0;
   const mandiMessage = mandiInfoMessage || '';
 
@@ -326,7 +353,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         : 'State results';
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-4 animate-in fade-in duration-300">
       {/* Breadcrumb */}
       <nav className="flex items-center gap-2 text-slate-500 text-xs pb-2 border-b border-[#e5ebe7]">
         <button
@@ -341,10 +368,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       </nav>
 
       {/* Header & Single Clean Filter Form */}
-      <section className="bg-white rounded-2xl p-6 border border-[#d6e5d8] space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+      <section className="bg-white rounded-2xl p-4 sm:p-5 border border-[#d6e5d8] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="space-y-1 max-w-2xl">
-            <h1 className="font-serif text-2xl font-bold text-[#113e2e] tracking-tight">
+            <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#113e2e] tracking-tight">
               {t('mandi.title')}
             </h1>
             <p className="text-sm text-slate-600">
@@ -355,17 +382,22 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
           <button
             type="button"
-            onClick={refetchMandis}
-            disabled={mandisLoading}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#d6e5d8] bg-[#f8faf7] hover:bg-[#edf5ef] text-xs font-semibold text-[#113e2e] transition cursor-pointer disabled:opacity-60 self-start shrink-0 whitespace-nowrap"
+            onClick={() => {
+              refetchMandis();
+              refetchCompare();
+            }}
+            disabled={mandisLoading || compareLoading}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#d6e5d8] bg-[#f8faf7] hover:bg-[#edf5ef] text-xs font-semibold text-[#113e2e] transition cursor-pointer disabled:opacity-60 self-start shrink-0 whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${mandisLoading ? 'animate-spin' : ''}`} />
-            <span>{mandisLoading ? 'Refreshing...' : 'Refresh Prices'}</span>
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${mandisLoading || compareLoading ? 'animate-spin' : ''}`}
+            />
+            <span>{mandisLoading || compareLoading ? 'Refreshing...' : 'Refresh Prices'}</span>
           </button>
         </div>
 
         {/* Simple 3-Field Filter Form */}
-        <div className="pt-4 border-t border-[#eef4ee] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="pt-3.5 border-t border-[#eef4ee] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <div>
             <label
               htmlFor="mandi-crop-select"
@@ -698,11 +730,44 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       {item.max_price.toLocaleString('en-IN')}
                     </td>
                     <td className="py-3.5 px-4 font-bold text-slate-900 tabular-nums whitespace-nowrap">
-                      ₹{item.modal_price.toLocaleString('en-IN')}/
-                      {item.price_unit === 'Quintal' ? 'Qtl' : item.price_unit}
+                      <div>
+                        ₹{item.modal_price.toLocaleString('en-IN')}/
+                        {item.price_unit === 'Quintal' ? 'Qtl' : item.price_unit}
+                      </div>
+                      {(() => {
+                        const cmp = compareByMandiId.get(item.mandi_id);
+                        if (
+                          !cmp ||
+                          cmp.price_difference === null ||
+                          cmp.price_trend === 'NO_PREVIOUS_DATA'
+                        ) {
+                          return null;
+                        }
+                        const diff = cmp.price_difference;
+                        const pct = cmp.price_change_percentage ?? 0;
+                        const isUp = cmp.price_trend === 'INCREASED' || diff > 0;
+                        const isDown = cmp.price_trend === 'DECREASED' || diff < 0;
+                        const basis = formatMandiCompareRefLabel(
+                          cmp.market_date,
+                          cmp.previous_market_date
+                        );
+                        return (
+                          <div
+                            className={`text-[11px] font-semibold mt-0.5 ${
+                              isUp ? 'text-[#175638]' : isDown ? 'text-red-700' : 'text-slate-500'
+                            }`}
+                          >
+                            {isUp ? '↑' : isDown ? '↓' : '⇄'}{' '}
+                            {diff > 0 ? '+' : diff < 0 ? '-' : ''}₹
+                            {Math.abs(diff).toLocaleString('en-IN')} (
+                            {pct > 0 ? '+' : ''}
+                            {pct.toFixed(2)}%) {basis}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                      {item.market_date || '—'}
+                      {formatMandiMarketDate(item.market_date)}
                     </td>
                     <td className="py-3.5 px-5 text-right tabular-nums whitespace-nowrap">
                       <div
@@ -732,8 +797,200 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
         </div>
       </section>
 
+      {/* Multi-Day Crop Price Comparison (POST /api/cropPrice/compare) */}
+      <section className="bg-white rounded-2xl border border-[#d6e5d8] overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#eef4ee] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-serif font-bold text-lg text-[#113e2e]">
+              Price Movement &amp; Comparison — {selectedCropName}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Compare modal rates against previous market day ({compareDays}-day lookback window)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[2, 7, 14, 30].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setCompareDays(d)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer tabular-nums ${
+                  compareDays === d
+                    ? 'bg-[#113e2e] text-white'
+                    : 'bg-[#f4f7f5] text-slate-700 hover:bg-[#e6efe9]'
+                }`}
+              >
+                {d} Days
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {compareError && (
+          <div
+            role="alert"
+            className="m-4 p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs text-red-700"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{compareError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={refetchCompare}
+              className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-red-800 hover:bg-red-100/50 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        <div className="overflow-x-auto custom-scroll">
+          <table className="w-full text-left border-collapse min-w-[720px]">
+            <thead>
+              <tr className="bg-[#f6faf7] text-slate-600 font-semibold text-xs border-b border-[#e5ebe7]">
+                <th className="py-3 px-5">Mandi &amp; District</th>
+                <th className="py-3 px-4">Previous Rate</th>
+                <th className="py-3 px-4">Current Modal Rate</th>
+                <th className="py-3 px-4">Min – Max (₹)</th>
+                <th className="py-3 px-5 text-right">Price Change &amp; Trend</th>
+              </tr>
+            </thead>
+            <tbody
+              className={`divide-y divide-[#eef4ee] text-sm text-slate-700 transition-opacity ${
+                compareLoading && priceComparisons.length > 0 ? 'opacity-60' : ''
+              }`}
+            >
+              {compareLoading && priceComparisons.length === 0 ? (
+                Array.from({ length: 3 }).map((_, idx) => (
+                  <tr key={`cmp-skeleton-${idx}`} className="animate-pulse">
+                    <td className="py-4 px-5">
+                      <div className="h-3.5 w-44 bg-slate-200 rounded" />
+                      <div className="h-2.5 w-28 bg-slate-100 rounded mt-2" />
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="h-3.5 w-20 bg-slate-200 rounded" />
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="h-3.5 w-20 bg-slate-200 rounded" />
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="h-3 w-24 bg-slate-200 rounded" />
+                    </td>
+                    <td className="py-4 px-5 text-right">
+                      <div className="h-4 w-24 bg-slate-200 rounded ml-auto" />
+                    </td>
+                  </tr>
+                ))
+              ) : priceComparisons.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 px-6 text-center text-xs text-slate-500">
+                    {compareInfoMessage ||
+                      `No ${compareDays}-day price comparison data available for ${selectedCropName}.`}
+                  </td>
+                </tr>
+              ) : (
+                priceComparisons.map((cmp) => {
+                  const hasPrev =
+                    cmp.previous_modal_price !== null &&
+                    cmp.price_difference !== null &&
+                    cmp.price_trend !== 'NO_PREVIOUS_DATA';
+                  const diff = cmp.price_difference ?? 0;
+                  const pct = cmp.price_change_percentage ?? 0;
+                  const isUp = hasPrev && (cmp.price_trend === 'INCREASED' || diff > 0);
+                  const isDown = hasPrev && (cmp.price_trend === 'DECREASED' || diff < 0);
+                  const unitLabel = cmp.price_unit === 'Quintal' ? 'Qtl' : cmp.price_unit || 'Qtl';
+                  return (
+                    <tr
+                      key={`cmp-${cmp.mandi_id}-${cmp.crop_id}-${cmp.market_date}`}
+                      className="hover:bg-[#f9fcf9] transition"
+                    >
+                      <td className="py-3.5 px-5">
+                        <div className="font-semibold text-[#113e2e]">{cmp.mandi_name}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {[
+                            cmp.district_name,
+                            cmp.state_name,
+                            cmp.variety
+                              ? `${cmp.variety}${cmp.grade ? ` (${cmp.grade})` : ''}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 tabular-nums whitespace-nowrap">
+                        {cmp.previous_modal_price !== null ? (
+                          <>
+                            <div className="font-semibold text-slate-700">
+                              ₹{cmp.previous_modal_price.toLocaleString('en-IN')}/{unitLabel}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {cmp.previous_market_date
+                                ? formatMandiMarketDate(cmp.previous_market_date)
+                                : 'Previous day'}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-xs text-slate-400">No prior quote</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 tabular-nums whitespace-nowrap">
+                        <div className="font-bold text-[#113e2e]">
+                          ₹{cmp.modal_price.toLocaleString('en-IN')}/{unitLabel}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {formatMandiMarketDate(cmp.market_date)}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                        ₹{cmp.min_price.toLocaleString('en-IN')} – ₹
+                        {cmp.max_price.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3.5 px-5 text-right tabular-nums whitespace-nowrap">
+                        {hasPrev ? (
+                          <>
+                            <div
+                              className={`inline-flex items-center gap-1 font-bold text-sm ${
+                                isUp ? 'text-[#175638]' : isDown ? 'text-red-700' : 'text-slate-600'
+                              }`}
+                            >
+                              {isUp ? (
+                                <ArrowUpRight className="w-4 h-4 shrink-0" />
+                              ) : isDown ? (
+                                <ArrowDownRight className="w-4 h-4 shrink-0" />
+                              ) : (
+                                <Minus className="w-4 h-4 shrink-0" />
+                              )}
+                              <span>
+                                {diff > 0 ? '+' : diff < 0 ? '-' : ''}₹
+                                {Math.abs(diff).toLocaleString('en-IN')}
+                              </span>
+                              <span className="text-xs font-semibold">
+                                ({pct > 0 ? '+' : ''}
+                                {pct.toFixed(2)}%)
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 capitalize">
+                              {cmp.price_trend.replace(/_/g, ' ').toLowerCase()}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-xs text-slate-400">First quote in window</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* AI Selling Guidance Card */}
-      <section className="bg-[#f2f8f4] rounded-2xl p-6 border border-[#cbe2d1] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="bg-[#f2f8f4] rounded-2xl p-4 sm:p-5 border border-[#cbe2d1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
           <h3 className="font-serif font-bold text-base text-[#113e2e]">
             Need selling guidance for {selectedCropName}?

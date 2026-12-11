@@ -3,21 +3,29 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActiveTab } from '../../../shared/types';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { ActiveTab, FarmingDetailRecord } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
+import { setAddFarmModalOpen } from '../../../app/store/uiSlice';
 import {
+  computeFarmHoldingSync,
   decodeJwtPayload,
   fetchCropList,
+  formatHoldingNumericString,
+  getExistingFarmerCrops,
   openAuthModal,
   resolveNumericUserId,
+  resolvePrimaryCropId,
   selectAuthToken,
   selectAuthUser,
   selectCropOptionsUi,
   selectIsAuthenticated,
+  selectProfileUi,
 } from '../../auth';
-import { CropCatalogSection } from '../components/CropCatalogSection';
+import { CropRecommendationsSection } from '../components/CropRecommendationsSection';
+import { useCropRecommendations } from '../hooks/useCropRecommendations';
+import { buildDefaultCropRecommendInput } from '../services/cropRecommendApi';
 import { useNearestMandis } from '../../market';
 import {
   CROP_STAGE_OPTIONS,
@@ -31,6 +39,7 @@ import {
 } from '../../weather';
 import {
   formatFarmHoldingAcres,
+  formatMandiMarketDate,
   formatWeekdayShortDateOffset,
   getCurrentAgriSeason,
   useLiveNow,
@@ -38,10 +47,12 @@ import {
 import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocationIds';
 import {
   ArrowRight,
+  Calendar,
   Check,
   CheckCircle2,
+  Layers,
   LogIn,
-  PhoneCall,
+  Plus,
   Sparkles,
   Sprout,
   TrendingUp,
@@ -55,17 +66,18 @@ interface MyCropsViewProps {
   onOpenScanCrop?: () => void;
 }
 
-export const MyCropsView: React.FC<MyCropsViewProps> = ({
+export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
   setActiveTab: propSetActiveTab,
   onNavigateTab,
   onOpenAiChat: propOnOpenAiChat,
   onOpenDostAi,
 }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
   const token = useAppSelector(selectAuthToken);
+  const { profileLoaded, profileError } = useAppSelector(selectProfileUi);
   const { crops: cropOptions, cropsLoaded, cropsLoading, cropsError } =
     useAppSelector(selectCropOptionsUi);
   const { location, current, forecast } = useAppSelector(selectWeatherUi);
@@ -73,8 +85,24 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
   const { warnings: imdWarnings } = useAppSelector(selectWeatherImdUi);
   const now = useLiveNow();
 
-  const setActiveTab = onNavigateTab || propSetActiveTab || (() => {});
-  const onOpenAiChat = onOpenDostAi || propOnOpenAiChat || (() => {});
+  const setActiveTab = useCallback(
+    (tab: ActiveTab) => {
+      if (onNavigateTab) {
+        onNavigateTab(tab);
+      } else if (propSetActiveTab) {
+        propSetActiveTab(tab);
+      }
+    },
+    [onNavigateTab, propSetActiveTab]
+  );
+
+  const onOpenAiChat = useCallback(() => {
+    if (onOpenDostAi) {
+      onOpenDostAi();
+    } else if (propOnOpenAiChat) {
+      propOnOpenAiChat();
+    }
+  }, [onOpenDostAi, propOnOpenAiChat]);
 
   useEffect(() => {
     if (!cropsLoaded && !cropsLoading && !cropsError) {
@@ -89,43 +117,95 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
     return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
   }, [decodedJwt, user]);
 
-  const [selectedCropId, setSelectedCropId] = useState<number>(() =>
-    user?.cropId && user.cropId > 0 ? user.cropId : 0
+  const farmingPlots = useMemo<FarmingDetailRecord[]>(
+    () => (isAuthenticated && Array.isArray(user?.farmingDetails) ? user.farmingDetails : []),
+    [isAuthenticated, user?.farmingDetails]
+  );
+
+  // Strictly build crop list from the authenticated user's own registered crops & farms
+  const selectableCrops = useMemo(
+    () => (isAuthenticated ? getExistingFarmerCrops(user, cropOptions) : []),
+    [cropOptions, isAuthenticated, user]
+  );
+
+  const holdingSync = useMemo(
+    () =>
+      computeFarmHoldingSync(
+        isAuthenticated ? user?.holding : '',
+        farmingPlots,
+        cropOptions
+      ),
+    [cropOptions, farmingPlots, isAuthenticated, user?.holding]
+  );
+
+  const resolvedPrimaryCropId = useMemo(
+    () => (isAuthenticated ? resolvePrimaryCropId(user, selectableCrops) : 0),
+    [isAuthenticated, selectableCrops, user]
+  );
+
+  const [selectedPlotId, setSelectedPlotId] = useState<number | null>(() =>
+    user?.farmingDetailsId ?? user?.farmingDetails?.[0]?.id ?? null
+  );
+
+  const [selectedCropId, setSelectedCropId] = useState<number>(() => resolvedPrimaryCropId);
+
+  useEffect(() => {
+    if (farmingPlots.length === 0) {
+      setSelectedPlotId(null);
+      return;
+    }
+    if (!selectedPlotId || !farmingPlots.some((p) => p.id === selectedPlotId)) {
+      const preferred =
+        (user?.farmingDetailsId &&
+          farmingPlots.find((p) => p.id === user.farmingDetailsId)) ||
+        farmingPlots[0];
+      setSelectedPlotId(preferred.id);
+    }
+  }, [farmingPlots, selectedPlotId, user?.farmingDetailsId]);
+
+  const activeFarmPlot = useMemo(
+    () =>
+      farmingPlots.find((p) => p.id === selectedPlotId) ?? farmingPlots[0] ?? null,
+    [farmingPlots, selectedPlotId]
   );
 
   useEffect(() => {
-    if (isAuthenticated && user?.cropId && user.cropId > 0) {
-      setSelectedCropId(user.cropId);
-    } else if (cropOptions.length > 0 && selectedCropId <= 0) {
-      setSelectedCropId(cropOptions[0].id);
+    if (!isAuthenticated || selectableCrops.length === 0) {
+      if (selectedCropId !== 0) setSelectedCropId(0);
+      return;
     }
-  }, [cropOptions, isAuthenticated, selectedCropId, user?.cropId]);
+    if (!selectableCrops.some((c) => c.id === selectedCropId)) {
+      const preferredId =
+        resolvedPrimaryCropId > 0 &&
+        selectableCrops.some((c) => c.id === resolvedPrimaryCropId)
+          ? resolvedPrimaryCropId
+          : selectableCrops[0].id;
+      setSelectedCropId(preferredId);
+    }
+  }, [isAuthenticated, resolvedPrimaryCropId, selectableCrops, selectedCropId]);
+
+  const handleSelectFarmPlot = useCallback((plot: FarmingDetailRecord) => {
+    setSelectedPlotId(plot.id);
+    if (plot.crop_id > 0) {
+      setSelectedCropId(plot.crop_id);
+    }
+  }, []);
 
   const activeCropMeta = useMemo(() => {
-    const found = cropOptions.find((c) => c.id === selectedCropId);
-    if (found) return found;
-    if (selectedCropId > 0 && selectedCropId === user?.cropId && user?.primaryCrop) {
-      return { id: selectedCropId, label: user.primaryCrop, category: null, season: null };
-    }
-    return {
-      id: selectedCropId,
-      label: cropsLoading ? 'Loading...' : 'Selected Crop',
-      category: null,
-      season: null,
-    };
-  }, [cropOptions, cropsLoading, selectedCropId, user?.cropId, user?.primaryCrop]);
-
-  const selectableCrops = useMemo(() => {
-    if (cropOptions.length === 0) return selectedCropId > 0 ? [activeCropMeta] : [];
-    return selectedCropId > 0 && !cropOptions.some((c) => c.id === selectedCropId)
-      ? [activeCropMeta, ...cropOptions]
-      : cropOptions;
-  }, [activeCropMeta, cropOptions, selectedCropId]);
+    if (!isAuthenticated || selectedCropId <= 0) return null;
+    return selectableCrops.find((c) => c.id === selectedCropId) ?? null;
+  }, [isAuthenticated, selectableCrops, selectedCropId]);
 
   useWeatherAdvisorySync({ includeImdDistrict: false });
 
-  const defaultState = (location.state || user?.state || '').trim() || undefined;
-  const defaultDistrict = (location.district || user?.district || '').trim() || undefined;
+  const defaultState = useMemo(
+    () => (location.state || user?.state || '').trim() || undefined,
+    [location.state, user?.state]
+  );
+  const defaultDistrict = useMemo(
+    () => (location.district || user?.district || '').trim() || undefined,
+    [location.district, user?.district]
+  );
 
   const {
     stateId: resolvedStateId,
@@ -149,12 +229,61 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
 
   const topMandi = nearestMandis[0] ?? null;
 
-  const activeDistrict = useMemo(
-    () => location.district || user?.district || location.label.split(',')[0].trim() || 'Regional',
-    [location.district, location.label, user?.district]
+  const activeSeason = useMemo(() => getCurrentAgriSeason(now), [now]);
+
+  const primaryRecommendPlot = useMemo(
+    () =>
+      (user?.farmingDetailsId &&
+        farmingPlots.find((p) => p.id === user.farmingDetailsId)) ||
+      farmingPlots[0] ||
+      null,
+    [farmingPlots, user?.farmingDetailsId]
   );
 
-  const activeSeason = useMemo(() => getCurrentAgriSeason(now), [now]);
+  const baseRecommendInput = useMemo(
+    () =>
+      buildDefaultCropRecommendInput({
+        userId: resolvedAuthUserId,
+        locationLabel: location.label,
+        state: defaultState,
+        district: defaultDistrict,
+        user: isAuthenticated ? user : null,
+        activeFarmPlot: activeFarmPlot ?? primaryRecommendPlot,
+        soilTypeFallback: advisory?.crop_information?.soil_type || undefined,
+        seasonLabel: activeSeason,
+        language,
+        topN: 5,
+      }),
+    [
+      activeFarmPlot,
+      activeSeason,
+      advisory?.crop_information?.soil_type,
+      defaultDistrict,
+      defaultState,
+      isAuthenticated,
+      language,
+      location.label,
+      primaryRecommendPlot,
+      resolvedAuthUserId,
+      user,
+    ]
+  );
+
+  const waitingForRecommendDeps =
+    resolvingLocationIds ||
+    (isAuthenticated && (resolvedAuthUserId === null || (!profileLoaded && !profileError)));
+
+  const {
+    data: recommendData,
+    loading: recommendLoading,
+    error: recommendError,
+    submitRecommendations,
+    refetch: refetchRecommendations,
+  } = useCropRecommendations({
+    baseInput: baseRecommendInput,
+    enabled: true,
+    waitingForDeps: waitingForRecommendDeps,
+  });
 
   const weatherHazard = useMemo(() => {
     const maxWind = Math.round(
@@ -183,11 +312,6 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
 
   // Dynamic field preparedness checklist derived from live AI advisory recommendations
   const [checkedKeys, setCheckedKeys] = useState<Record<string, boolean>>({});
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const showNotice = (msg: string) => {
-    setActionNotice(msg);
-    setTimeout(() => setActionNotice(null), 4500);
-  };
 
   const checklistItems = useMemo(() => {
     const list: Array<{ key: string; text: string; note: string }> = [];
@@ -210,9 +334,9 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
     return list.slice(0, 6);
   }, [advisory]);
 
-  const toggleItem = (key: string) => {
+  const toggleItem = useCallback((key: string) => {
     setCheckedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  }, []);
 
   const completedCount = checklistItems.filter((i) => checkedKeys[i.key]).length;
   const progressPercent =
@@ -274,9 +398,9 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
   );
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-4 animate-in fade-in duration-300">
       {/* Top Breadcrumb & Action Row */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-[#e5ebe7]">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-2 border-b border-[#e5ebe7]">
         <div>
           <nav className="flex items-center gap-2 text-slate-500 text-xs">
             <button
@@ -289,8 +413,8 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
             <span>/</span>
             <span className="text-[#113e2e] font-bold">{t('nav.myCrops')}</span>
           </nav>
-          <div className="flex flex-wrap items-center gap-3 mt-1">
-            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#113e2e] tracking-tight">
+          <div className="flex flex-wrap items-center gap-2.5 mt-1">
+            <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#113e2e] tracking-tight">
               {t('myCrops.title')}
             </h1>
             <span
@@ -305,42 +429,139 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <a
-            href="tel:18001801551"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#113e2e] text-white text-xs font-semibold shadow-xs hover:bg-[#0c2a1f] transition whitespace-nowrap shrink-0"
-          >
-            <PhoneCall className="w-4 h-4" />
-            <span>{t('myCrops.helplineTitle')}</span>
-          </a>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => dispatch(setAddFarmModalOpen(true))}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#e5b54f]" />
+              <span>Add Farm</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => dispatch(openAuthModal())}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <LogIn className="w-3.5 h-3.5 text-[#e5b54f]" />
+              <span>{t('auth.signIn')}</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {actionNotice && (
-        <div className="rounded-xl bg-[#eef7f0] border border-[#bcd3c3] px-4 py-2.5 text-xs font-semibold text-[#113e2e]">
-          {actionNotice}
-        </div>
+      {/* Compact Multi-Farm Switcher from Profile */}
+      {isAuthenticated && farmingPlots.length > 0 && (
+        <section className="rounded-2xl bg-white border border-[#d2e5d7] px-3.5 py-2.5 shadow-xs space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Layers className="w-3.5 h-3.5 text-[#175638] shrink-0" />
+              <h2 className="text-xs sm:text-sm font-bold text-[#113e2e] truncate">
+                My Registered Farms ({farmingPlots.length})
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => dispatch(setAddFarmModalOpen(true))}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-[#f8faf7] hover:bg-[#edf5ee] text-[11px] font-semibold text-[#113e2e] transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Plus className="w-3 h-3 text-[#175638]" />
+              <span>Add Farm</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
+            {farmingPlots.map((plot, idx) => {
+              const isSelected = activeFarmPlot?.id === plot.id;
+              const plotCropName =
+                plot.crop_name ||
+                cropOptions.find((c) => c.id === plot.crop_id)?.label ||
+                `Crop #${plot.crop_id}`;
+              const plotHolding = formatFarmHoldingAcres(plot.farm_holding);
+              const metaLine =
+                [plot.crop_variety, plot.farming_type, plot.soil_type, plot.irrigation_method]
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .join(' · ') ||
+                (plot.cultivation_start_date || plot.expected_harvest_date
+                  ? `${
+                      plot.cultivation_start_date
+                        ? formatMandiMarketDate(plot.cultivation_start_date)
+                        : '—'
+                    } → ${
+                      plot.expected_harvest_date
+                        ? formatMandiMarketDate(plot.expected_harvest_date)
+                        : '—'
+                    }`
+                  : '');
+              return (
+                <button
+                  key={`mycrops-plot-${plot.id}`}
+                  type="button"
+                  onClick={() => handleSelectFarmPlot(plot)}
+                  className={`text-left px-2.5 py-1.5 rounded-xl border transition cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#f1f8f3] border-[#175638] shadow-xs'
+                      : 'bg-[#f8faf7] hover:bg-white border-[#e2ece3]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-bold text-[#14382d] truncate">
+                      {plotCropName}
+                    </span>
+                    <span className="text-[10px] font-semibold text-[#175638] shrink-0 tabular-nums">
+                      {plotHolding || `#${idx + 1}`}
+                    </span>
+                  </div>
+                  {metaLine ? (
+                    <div className="text-[10px] text-slate-500 truncate mt-0.5 tabular-nums">
+                      {metaLine}
+                    </div>
+                  ) : (
+                    (plot.cultivation_start_date || plot.expected_harvest_date) && (
+                      <div className="flex items-center gap-1 text-[10px] text-slate-500 truncate mt-0.5 tabular-nums">
+                        <Calendar className="w-2.5 h-2.5 text-[#175638] shrink-0" />
+                        <span>
+                          {plot.cultivation_start_date
+                            ? formatMandiMarketDate(plot.cultivation_start_date)
+                            : '—'}{' '}
+                          →{' '}
+                          {plot.expected_harvest_date
+                            ? formatMandiMarketDate(plot.expected_harvest_date)
+                            : '—'}
+                        </span>
+                      </div>
+                    )
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Dynamic Crop & Weather Protection Banner */}
-      <section className="rounded-2xl bg-white border border-[#d2e5d7] p-6 md:p-7 shadow-xs space-y-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-6 border-b border-[#e5ebe7] items-start">
-          <div className="lg:col-span-7 space-y-2">
+      <section className="rounded-2xl bg-white border border-[#d2e5d7] p-4 sm:p-5 shadow-xs space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pb-4 border-b border-[#e5ebe7] items-start">
+          <div className="lg:col-span-7 space-y-1.5">
             <div className="text-xs font-semibold text-[#175638]">
               {activeSeason} · {location.label}
             </div>
-            <h2 className="font-serif text-xl md:text-2xl font-bold text-[#113e2e] leading-snug">
-              {isAuthenticated && user?.cropId === selectedCropId
+            <h2 className="font-serif text-xl font-bold text-[#113e2e] leading-snug">
+              {activeCropMeta
                 ? `Crop Protection & Advisory for ${activeCropMeta.label}`
-                : `Crop Protection & Advisory (${activeCropMeta.label})`}
+                : 'My Crop Protection & Advisory'}
             </h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              {advisory?.advisory?.summary ||
-                `Live field protection guidance for ${activeCropMeta.label} in ${activeDistrict} based on current weather telemetry.`}
-            </p>
+            {(advisory?.advisory?.summary || advisory?.advisory?.weather_summary) && (
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {advisory.advisory.summary || advisory.advisory.weather_summary}
+              </p>
+            )}
           </div>
 
-          <div className="lg:col-span-5 grid grid-cols-3 gap-4 pt-1">
+          <div className="lg:col-span-5 grid grid-cols-3 gap-3 pt-1">
             <div className="flex flex-col space-y-1">
               <span className="text-[11px] font-semibold text-slate-500">Forecast</span>
               <span className="text-base font-bold text-slate-900">
@@ -373,21 +594,42 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
         </div>
 
         {/* Dynamic Controls & Live Crop Summary */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           <div className="lg:col-span-5 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#f0f7f2] text-[#175638] flex items-center justify-center shrink-0">
-                <Sprout className="w-5 h-5" />
+            {activeCropMeta ? (
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#f0f7f2] text-[#175638] flex items-center justify-center shrink-0">
+                  <Sprout className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#113e2e]">{activeCropMeta.label}</h3>
+                  <p className="text-xs text-slate-500">
+                    Crop #{activeCropMeta.id}
+                    {activeCropMeta.category ? ` · ${activeCropMeta.category}` : ''}
+                    {activeCropMeta.season ? ` · ${activeCropMeta.season}` : ''}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-[#113e2e]">{activeCropMeta.label}</h3>
-                <p className="text-xs text-slate-500">
-                  Crop #{activeCropMeta.id}
-                  {activeCropMeta.category ? ` · ${activeCropMeta.category}` : ''}
-                  {activeCropMeta.season ? ` · ${activeCropMeta.season}` : ''}
-                </p>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-[#f8faf7] border border-[#e5ebe7] flex items-center justify-between gap-3">
+                <div className="text-xs text-slate-600">
+                  {isAuthenticated
+                    ? 'Add a farm to view crop-specific advisories and mandi prices.'
+                    : 'Sign in to view your registered crops.'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    isAuthenticated
+                      ? dispatch(setAddFarmModalOpen(true))
+                      : dispatch(openAuthModal())
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-[#113e2e] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {isAuthenticated ? 'Add Farm' : t('auth.signIn')}
+                </button>
               </div>
-            </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -395,7 +637,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                   htmlFor="mycrops-crop-select"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  Select Crop
+                  My Crop
                 </label>
                 <select
                   id="mycrops-crop-select"
@@ -404,12 +646,12 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                     const val = Number(e.target.value);
                     if (val > 0) setSelectedCropId(val);
                   }}
-                  disabled={cropsLoading && selectableCrops.length === 0}
-                  className="w-full h-9 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-semibold text-slate-900 cursor-pointer"
+                  disabled={selectableCrops.length === 0}
+                  className="w-full h-9 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-semibold text-slate-900 cursor-pointer disabled:opacity-60"
                 >
                   {selectableCrops.length === 0 ? (
                     <option value="">
-                      {cropsLoading ? 'Loading crops...' : 'No crops available'}
+                      {isAuthenticated ? 'No crops added yet' : 'Sign in to load your crops'}
                     </option>
                   ) : (
                     selectableCrops.map((crop) => (
@@ -444,41 +686,43 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
             </div>
 
             {/* Live Mandi Snapshot for Selected Crop */}
-            <div className="p-4 rounded-xl bg-[#f8faf7] border border-[#e5ebe7] space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-600 inline-flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-[#175638]" />
-                  <span>Nearest Mandi Rate</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('market-prices')}
-                  className="text-xs font-semibold text-[#175638] hover:underline cursor-pointer"
-                >
-                  View all →
-                </button>
-              </div>
-              {mandiLoading ? (
-                <p className="text-xs text-slate-500">Loading mandi price...</p>
-              ) : topMandi ? (
-                <div className="tabular-nums">
-                  <div className="text-base font-bold text-[#14382d]">
-                    ₹{topMandi.modal_price.toLocaleString('en-IN')}/
-                    {topMandi.price_unit === 'Quintal' ? 'Qtl' : topMandi.price_unit}
-                  </div>
-                  <div className="text-xs text-slate-600">
-                    {topMandi.mandi_name} · {topMandi.district_name}
-                    {typeof topMandi.distance_km === 'number'
-                      ? ` (${topMandi.distance_km.toFixed(1)} km)`
-                      : ''}
-                  </div>
+            {selectedCropId > 0 && (
+              <div className="p-4 rounded-xl bg-[#f8faf7] border border-[#e5ebe7] space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600 inline-flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-[#175638]" />
+                    <span>Nearest Mandi Rate</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('market-prices')}
+                    className="text-xs font-semibold text-[#175638] hover:underline cursor-pointer"
+                  >
+                    View all →
+                  </button>
                 </div>
-              ) : (
-                <p className="text-xs text-slate-500">
-                  No nearby mandi quotes available for {activeCropMeta.label}.
-                </p>
-              )}
-            </div>
+                {mandiLoading ? (
+                  <p className="text-xs text-slate-500">Loading mandi price...</p>
+                ) : topMandi ? (
+                  <div className="tabular-nums">
+                    <div className="text-base font-bold text-[#14382d]">
+                      ₹{topMandi.modal_price.toLocaleString('en-IN')}/
+                      {topMandi.price_unit === 'Quintal' ? 'Qtl' : topMandi.price_unit}
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      {topMandi.mandi_name} · {topMandi.district_name}
+                      {typeof topMandi.distance_km === 'number'
+                        ? ` (${topMandi.distance_km.toFixed(1)} km)`
+                        : ''}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    No nearby mandi quotes available{activeCropMeta ? ` for ${activeCropMeta.label}` : ''}.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right 7 Cols: Live AI Crop Advisory Actions */}
@@ -524,12 +768,11 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                   <div key={idx} className="h-14 bg-slate-100 rounded-xl" />
                 ))}
               </div>
-            ) : (
+            ) : advisory?.advisory?.season_note ? (
               <div className="p-4 rounded-xl border border-[#e5ebe7] bg-[#f8faf7] text-xs text-slate-600">
-                {advisory?.advisory?.season_note ||
-                  `No immediate weather-triggered field actions reported for ${activeCropMeta.label} at the ${advisoryCropStage} stage.`}
+                {advisory.advisory.season_note}
               </div>
-            )}
+            ) : null}
 
             {activeImdWarnings.length > 0 && (
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
@@ -555,7 +798,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                 className="text-xs font-semibold text-[#113e2e] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#d89c22]" />
-                <span>Ask Dost AI about {activeCropMeta.label}</span>
+                <span>Ask Dost AI{activeCropMeta ? ` about ${activeCropMeta.label}` : ''}</span>
               </button>
             </div>
           </div>
@@ -563,18 +806,19 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
       </section>
 
       {/* Live Field Checklist & Crop Advisory Profile Row */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white rounded-2xl shadow-xs border border-[#e5ebe7] p-6 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <h2 className="font-serif text-lg font-bold text-[#113e2e]">
-                  {t('myCrops.checklistTitle')}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Live recommendations for {activeCropMeta.label} ({advisoryCropStage})
-                </p>
-              </div>
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {(advisoryLoading || checklistItems.length > 0) && (
+          <div className="lg:col-span-7 bg-white rounded-2xl shadow-xs border border-[#e5ebe7] p-4 sm:p-5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h2 className="font-serif text-lg font-bold text-[#113e2e]">
+                    {t('myCrops.checklistTitle')}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Live recommendations{activeCropMeta ? ` for ${activeCropMeta.label}` : ''} ({advisoryCropStage})
+                  </p>
+                </div>
               {checklistItems.length > 0 && (
                 <span className="font-bold text-sm text-[#113e2e] tabular-nums">
                   {completedCount} / {checklistItems.length} {t('myCrops.itemsCompleted')}
@@ -583,7 +827,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
             </div>
 
             {checklistItems.length > 0 && (
-              <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden mb-5">
+              <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden mb-4">
                 <div
                   className="bg-[#113e2e] h-full transition-all duration-300"
                   style={{ width: `${progressPercent}%` }}
@@ -597,15 +841,15 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                   <div key={i} className="h-14 bg-slate-100 rounded-xl" />
                 ))}
               </div>
-            ) : checklistItems.length > 0 ? (
-              <div className="space-y-2.5">
+            ) : (
+              <div className="space-y-2">
                 {checklistItems.map((item) => {
                   const isChecked = Boolean(checkedKeys[item.key]);
                   return (
                     <div
                       key={item.key}
                       onClick={() => toggleItem(item.key)}
-                      className={`flex items-start gap-3 p-3.5 rounded-xl transition cursor-pointer select-none border ${
+                      className={`flex items-start gap-3 p-3 rounded-xl transition cursor-pointer select-none border ${
                         isChecked
                           ? 'bg-[#f5faf6] border-[#d4ead7]'
                           : 'bg-white hover:bg-slate-50 border-[#e5ebe7]'
@@ -632,15 +876,11 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                   );
                 })}
               </div>
-            ) : (
-              <div className="p-4 rounded-xl border border-[#e5ebe7] bg-[#f8faf7] text-xs text-slate-600">
-                No preventive or crop care tasks returned for {location.label} right now.
-              </div>
             )}
           </div>
 
           {checklistItems.length > 0 && (
-            <div className="mt-5 pt-4 flex items-center justify-between border-t border-slate-100 text-xs">
+            <div className="mt-4 pt-3 flex items-center justify-between border-t border-slate-100 text-xs">
               <span className="text-slate-500">Generated from live weather &amp; crop advisory</span>
               <button
                 type="button"
@@ -652,10 +892,15 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
             </div>
           )}
         </div>
+        )}
 
-        {/* Right 5 cols: Live Crop Profile & Kisan Helpline */}
-        <div className="lg:col-span-5 flex flex-col gap-5">
-          <div className="bg-white rounded-2xl shadow-xs border border-[#e5ebe7] p-6 space-y-4">
+        {/* Right: Live Crop Profile */}
+        <div
+          className={`${
+            advisoryLoading || checklistItems.length > 0 ? 'lg:col-span-5' : 'lg:col-span-12'
+          } flex flex-col gap-4`}
+        >
+          <div className="bg-white rounded-2xl shadow-xs border border-[#e5ebe7] p-4 sm:p-5 space-y-3">
             <div>
               <h3 className="font-serif font-bold text-base text-[#113e2e]">
                 Live Field &amp; Advisory Profile
@@ -666,21 +911,21 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
             </div>
 
             {advisory?.crop_information && (
-              <div className="grid grid-cols-2 gap-3 text-xs pt-1">
-                <div className="p-3 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
+              <div className="grid grid-cols-2 gap-2.5 text-xs pt-0.5">
+                <div className="p-2.5 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
                   <span className="text-slate-500 block">Registered Crop</span>
                   <span className="font-bold text-slate-900 mt-0.5 block truncate">
-                    {advisory.crop_information.crop_name || activeCropMeta.label}
+                    {advisory.crop_information.crop_name || activeCropMeta?.label || '—'}
                   </span>
                 </div>
-                <div className="p-3 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
+                <div className="p-2.5 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
                   <span className="text-slate-500 block">Advisory Confidence</span>
                   <span className="font-bold text-[#175638] mt-0.5 block capitalize">
                     {advisory.data_quality?.confidence || 'Live'}
                   </span>
                 </div>
                 {advisory.crop_information.soil_type && (
-                  <div className="p-3 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
+                  <div className="p-2.5 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
                     <span className="text-slate-500 block">Soil Type</span>
                     <span className="font-bold text-slate-900 mt-0.5 block">
                       {advisory.crop_information.soil_type}
@@ -689,7 +934,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
                 )}
                 {advisory.crop_information.soil_moisture !== null &&
                   advisory.crop_information.soil_moisture !== undefined && (
-                    <div className="p-3 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
+                    <div className="p-2.5 rounded-xl bg-[#f8faf7] border border-[#e5ebe7]">
                       <span className="text-slate-500 block">Soil Moisture</span>
                       <span className="font-bold text-slate-900 mt-0.5 block">
                         {String(advisory.crop_information.soil_moisture)}
@@ -700,13 +945,17 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
             )}
 
             {isAuthenticated && user ? (
-              <div className="p-3.5 rounded-xl bg-[#f5f8f6] border border-[#e5ebe7] text-xs text-slate-700 space-y-1">
+              <div className="p-3 rounded-xl bg-[#f5f8f6] border border-[#e5ebe7] text-xs text-slate-700 space-y-1">
                 <div className="font-semibold text-slate-900">
                   {user.name}
                   {user.primaryCrop ? ` · ${user.primaryCrop}` : ''}
-                  {formatFarmHoldingAcres(user.holding)
-                    ? ` · ${formatFarmHoldingAcres(user.holding)}`
-                    : ''}
+                  {(holdingSync.effectiveTotalHolding > 0 ||
+                    formatFarmHoldingAcres(user.holding)) &&
+                    ` · ${
+                      holdingSync.effectiveTotalHolding > 0
+                        ? `${formatHoldingNumericString(holdingSync.effectiveTotalHolding)} Acres`
+                        : formatFarmHoldingAcres(user.holding)
+                    }`}
                 </div>
                 <div className="text-slate-600">
                   {location.label ||
@@ -725,41 +974,22 @@ export const MyCropsView: React.FC<MyCropsViewProps> = ({
               </button>
             )}
           </div>
-
-          <div className="bg-[#f2f8f4] border border-[#cbe2d1] rounded-2xl p-6 space-y-4">
-            <div>
-              <h4 className="font-serif font-bold text-base text-[#113e2e]">
-                Kisan Call Centre Helpline
-              </h4>
-              <p className="text-xs text-slate-600 mt-1">
-                Free toll-free agronomic assistance across India ({activeDistrict} region).
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <a
-                href="tel:18001801551"
-                className="flex-1 py-2.5 px-3 rounded-xl bg-white border border-[#cbe2d1] text-[#113e2e] text-xs font-bold text-center hover:bg-[#f8faf7] transition inline-flex items-center justify-center gap-1.5"
-              >
-                <PhoneCall className="w-4 h-4 text-emerald-700" />
-                <span>1800-180-1551</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenAiChat();
-                  showNotice(`Opened Dost AI for ${activeCropMeta.label} field guidance.`);
-                }}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-[#175638] text-white text-xs font-bold text-center hover:bg-[#12452c] transition cursor-pointer"
-              >
-                Ask Dost AI
-              </button>
-            </div>
-          </div>
         </div>
       </section>
 
-      {/* Live Backend Supported Crops Directory */}
-      <CropCatalogSection onNavigateTab={setActiveTab} initialLimit={24} />
+      {/* AI Crop Recommendations Planner (POST /ai/api/v1/crops/recommend) */}
+      <CropRecommendationsSection
+        id="mycrops-ai-planner"
+        variant="full"
+        data={recommendData}
+        loading={recommendLoading}
+        error={recommendError}
+        baseInput={baseRecommendInput}
+        onSubmitCustom={submitRecommendations}
+        onRefetch={refetchRecommendations}
+        onNavigateTab={setActiveTab}
+        onOpenAiChat={onOpenAiChat}
+      />
     </div>
   );
-};
+});

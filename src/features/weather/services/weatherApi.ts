@@ -15,6 +15,7 @@ import {
 import {
   API_BASE_URL,
   DEFAULT_API_HEADERS,
+  apiFetch,
   getAiApiBaseUrl,
 } from '../../../shared/config/api';
 import {
@@ -567,11 +568,15 @@ export async function fetchCurrentWeatherApi(
   const query = buildWeatherQuery(latitude, longitude, userId);
   const url = `${API_BASE_URL}${WEATHER_ENDPOINTS.CURRENT}?${query}`;
 
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { accept: '*/*' },
-    signal,
-  });
+  const res = await apiFetch(
+    url,
+    {
+      method: 'GET',
+      headers: { accept: '*/*' },
+      signal,
+    },
+    'api'
+  );
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.success === false || !json?.data?.current) {
     throw new Error(json?.message || 'Failed to fetch current weather.');
@@ -593,11 +598,15 @@ export async function fetchForecastWeatherApi(
   const query = buildWeatherQuery(latitude, longitude, userId, { days });
   const url = `${API_BASE_URL}${WEATHER_ENDPOINTS.FORECAST}?${query}`;
 
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { accept: '*/*' },
-    signal,
-  });
+  const res = await apiFetch(
+    url,
+    {
+      method: 'GET',
+      headers: { accept: '*/*' },
+      signal,
+    },
+    'api'
+  );
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.success === false || !json?.data?.daily) {
     throw new Error(json?.message || 'Failed to fetch weather forecast.');
@@ -618,11 +627,15 @@ export async function fetchHourlyWeatherApi(
   const query = buildWeatherQuery(latitude, longitude, userId);
   const url = `${API_BASE_URL}${WEATHER_ENDPOINTS.HOURLY}?${query}`;
 
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { accept: '*/*' },
-    signal,
-  });
+  const res = await apiFetch(
+    url,
+    {
+      method: 'GET',
+      headers: { accept: '*/*' },
+      signal,
+    },
+    'api'
+  );
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.success === false || !json?.data?.hourly) {
     throw new Error(json?.message || 'Failed to fetch hourly weather.');
@@ -666,12 +679,16 @@ export async function fetchWeatherAdvisoryApi(
 
   let res: Response;
   try {
-    res = await fetch(requestUrl, {
-      method: 'POST',
-      headers: DEFAULT_API_HEADERS,
-      body: JSON.stringify(payload),
-      signal,
-    });
+    res = await apiFetch(
+      requestUrl,
+      {
+        method: 'POST',
+        headers: DEFAULT_API_HEADERS,
+        body: JSON.stringify(payload),
+        signal,
+      },
+      'ai'
+    );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;

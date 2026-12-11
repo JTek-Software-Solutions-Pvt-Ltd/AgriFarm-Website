@@ -10,6 +10,7 @@ import UserIcon from '../../Assets/account.png';
 import LogoImage from '../../Assets/Sira_hub.png';
 import { formatFarmHoldingAcres } from '../utils/dateTime';
 import { useAppDispatch, useAppSelector } from '../../app/store/hooks';
+import { setPendingAuthRedirectTab } from '../../app/store/uiSlice';
 import {
   logout,
   openAuthModal,
@@ -95,8 +96,8 @@ export const Header: React.FC<HeaderProps> = memo(({
   }, [profileMenuOpen]);
 
   return (
-    <header className="w-full bg-[#f3f6f1] border-b border-[#e1e8de] sticky top-0 z-40 px-3 sm:px-6 lg:px-12 py-2.5 sm:py-3 transition-all backdrop-blur-md bg-opacity-95 overflow-x-clip">
-      <div className="max-w-[1720px] mx-auto flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+    <header className="w-full bg-[#f3f6f1] border-b border-[#e1e8de] sticky top-0 z-40 px-3 sm:px-5 lg:px-6 py-2 transition-all backdrop-blur-md bg-opacity-95 overflow-x-clip">
+      <div className="max-w-[1920px] mx-auto flex items-center justify-between gap-2 sm:gap-3 min-w-0">
         {/* Left: Mobile Toggle & Brand Logo + Active Location */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           {isAuthenticated && activeTab !== 'home' && (
@@ -352,7 +353,10 @@ export const Header: React.FC<HeaderProps> = memo(({
           ) : (
             <button
               type="button"
-              onClick={() => dispatch(openAuthModal())}
+              onClick={() => {
+                dispatch(setPendingAuthRedirectTab('overview'));
+                dispatch(openAuthModal());
+              }}
               className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-[11px] sm:text-xs font-bold shadow-xs transition whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5 text-[#e5b54f]" />

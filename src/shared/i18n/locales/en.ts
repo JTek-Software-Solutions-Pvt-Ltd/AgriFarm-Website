@@ -37,7 +37,7 @@ export const en = {
   },
   nav: {
     workspace: 'Workspace',
-    overview: 'Overview',
+    overview: 'Dashboard',
     myCrops: 'My crops',
     cropCalendar: 'Crop Calendar',
     diseasesLibrary: 'Diseases Library',

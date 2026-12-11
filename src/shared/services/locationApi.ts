@@ -8,20 +8,65 @@ import {
   LOCATION_DISTRICT_LIST_PATH,
   LOCATION_STATE_LIST_PATH,
   LOCATION_VILLAGE_LIST_PATH,
+  apiFetch,
 } from '../config/api';
 import {
   LocationDistrictItem,
   LocationStateItem,
   LocationVillageItem,
 } from '../types';
+import { getAuthHeaders } from '../../features/auth/utils/jwt';
+
+export interface FetchVillageListParams {
+  stateId?: number;
+  districtId?: number;
+  pincode?: string;
+}
 
 const statesCache = new Map<number, LocationStateItem[]>();
 const districtsCache = new Map<number, LocationDistrictItem[]>();
-const villagesCache = new Map<number, LocationVillageItem[]>();
+const villagesCache = new Map<string, LocationVillageItem[]>();
 
 const inFlightStates = new Map<number, Promise<LocationStateItem[]>>();
 const inFlightDistricts = new Map<number, Promise<LocationDistrictItem[]>>();
-const inFlightVillages = new Map<number, Promise<LocationVillageItem[]>>();
+const inFlightVillages = new Map<string, Promise<LocationVillageItem[]>>();
+
+function normalizeVillageParams(districtIdOrParams: number | FetchVillageListParams): {
+  stateId?: number;
+  districtId?: number;
+  pincode?: string;
+} {
+  if (typeof districtIdOrParams === 'number') {
+    const validDist =
+      Number.isFinite(districtIdOrParams) && districtIdOrParams > 0
+        ? Math.trunc(districtIdOrParams)
+        : undefined;
+    return { districtId: validDist };
+  }
+  const stateId =
+    typeof districtIdOrParams.stateId === 'number' &&
+    Number.isFinite(districtIdOrParams.stateId) &&
+    districtIdOrParams.stateId > 0
+      ? Math.trunc(districtIdOrParams.stateId)
+      : undefined;
+  const districtId =
+    typeof districtIdOrParams.districtId === 'number' &&
+    Number.isFinite(districtIdOrParams.districtId) &&
+    districtIdOrParams.districtId > 0
+      ? Math.trunc(districtIdOrParams.districtId)
+      : undefined;
+  const rawPin = (districtIdOrParams.pincode || '').trim();
+  const pincode = /^\d{6}$/.test(rawPin) ? rawPin : undefined;
+  return { stateId, districtId, pincode };
+}
+
+function makeVillageCacheKey(params: {
+  stateId?: number;
+  districtId?: number;
+  pincode?: string;
+}): string {
+  return `${params.stateId ?? 0}|${params.districtId ?? 0}|${params.pincode ?? ''}`;
+}
 
 export function getCachedStates(countryId = 1): LocationStateItem[] | undefined {
   return statesCache.get(countryId);
@@ -31,8 +76,11 @@ export function getCachedDistricts(stateId: number): LocationDistrictItem[] | un
   return districtsCache.get(stateId);
 }
 
-export function getCachedVillages(districtId: number): LocationVillageItem[] | undefined {
-  return villagesCache.get(districtId);
+export function getCachedVillages(
+  districtIdOrParams: number | FetchVillageListParams
+): LocationVillageItem[] | undefined {
+  const normalized = normalizeVillageParams(districtIdOrParams);
+  return villagesCache.get(makeVillageCacheKey(normalized));
 }
 
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -88,12 +136,13 @@ export async function fetchStateListApi(
   if (!pending) {
     pending = (async () => {
       const query = new URLSearchParams({ country_id: String(countryId) });
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}${LOCATION_STATE_LIST_PATH}?${query.toString()}`,
         {
           method: 'GET',
-          headers: { accept: '*/*' },
-        }
+          headers: { accept: '*/*', ...getAuthHeaders() },
+        },
+        'api'
       );
 
       const json = await response.json().catch(() => null);
@@ -146,12 +195,13 @@ export async function fetchDistrictListApi(
   if (!pending) {
     pending = (async () => {
       const query = new URLSearchParams({ state_id: String(stateId) });
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}${LOCATION_DISTRICT_LIST_PATH}?${query.toString()}`,
         {
           method: 'GET',
-          headers: { accept: '*/*' },
-        }
+          headers: { accept: '*/*', ...getAuthHeaders() },
+        },
+        'api'
       );
 
       const json = await response.json().catch(() => null);
@@ -190,57 +240,104 @@ export async function fetchDistrictListApi(
   return awaitWithSignal(pending, signal);
 }
 
-export async function fetchVillageListApi(
-  districtId: number,
-  signal?: AbortSignal
-): Promise<LocationVillageItem[]> {
-  if (!Number.isFinite(districtId) || districtId <= 0) return [];
-  if (villagesCache.has(districtId)) {
-    return villagesCache.get(districtId)!;
+async function fetchVillageListRaw(params: {
+  stateId?: number;
+  districtId?: number;
+  pincode?: string;
+}): Promise<LocationVillageItem[]> {
+  const query = new URLSearchParams();
+  if (params.stateId) query.set('state_id', String(params.stateId));
+  if (params.districtId) query.set('district_id', String(params.districtId));
+  if (params.pincode) query.set('pincode', params.pincode);
+
+  const response = await apiFetch(
+    `${API_BASE_URL}${LOCATION_VILLAGE_LIST_PATH}?${query.toString()}`,
+    {
+      method: 'GET',
+      headers: { accept: '*/*', ...getAuthHeaders() },
+    },
+    'api'
+  );
+
+  const json = await response.json().catch(() => null);
+  if (!response.ok || json?.success === false) {
+    throw new Error(
+      typeof json?.message === 'string' && json.message
+        ? json.message
+        : `Failed to fetch villages (HTTP ${response.status}).`
+    );
   }
 
-  let pending = inFlightVillages.get(districtId);
+  const rawList = Array.isArray(json?.data) ? json.data : [];
+  return rawList
+    .map((item: any): LocationVillageItem | null => {
+      const id = Number(item?.id);
+      const villageName =
+        typeof item?.village_name === 'string' && item.village_name.trim()
+          ? item.village_name.trim()
+          : typeof item?.name === 'string'
+            ? item.name.trim()
+            : '';
+      if (!Number.isFinite(id) || id <= 0 || !villageName) return null;
+
+      return {
+        id,
+        district_id: Number(item?.district_id) || params.districtId || 0,
+        state_id: Number.isFinite(Number(item?.state_id))
+          ? Number(item.state_id)
+          : params.stateId,
+        name: villageName,
+        village_name: villageName,
+        village_lgd_code: Number.isFinite(Number(item?.village_lgd_code))
+          ? Number(item.village_lgd_code)
+          : null,
+        subdistrict_lgd_code: Number.isFinite(Number(item?.subdistrict_lgd_code))
+          ? Number(item.subdistrict_lgd_code)
+          : null,
+        subdistrict_name:
+          typeof item?.subdistrict_name === 'string' ? item.subdistrict_name.trim() : null,
+        pincode:
+          item?.pincode !== null && item?.pincode !== undefined
+            ? String(item.pincode).trim() || null
+            : null,
+        district_name:
+          typeof item?.district_name === 'string' ? item.district_name.trim() : null,
+        state_name: typeof item?.state_name === 'string' ? item.state_name.trim() : null,
+      };
+    })
+    .filter((item: LocationVillageItem | null): item is LocationVillageItem => item !== null)
+    .sort((a: LocationVillageItem, b: LocationVillageItem) => a.name.localeCompare(b.name));
+}
+
+export async function fetchVillageListApi(
+  districtIdOrParams: number | FetchVillageListParams,
+  signal?: AbortSignal
+): Promise<LocationVillageItem[]> {
+  const params = normalizeVillageParams(districtIdOrParams);
+  if (!params.districtId && !params.pincode) return [];
+
+  const cacheKey = makeVillageCacheKey(params);
+  if (villagesCache.has(cacheKey)) {
+    return villagesCache.get(cacheKey)!;
+  }
+
+  let pending = inFlightVillages.get(cacheKey);
   if (!pending) {
     pending = (async () => {
-      const query = new URLSearchParams({ district_id: String(districtId) });
-      const response = await fetch(
-        `${API_BASE_URL}${LOCATION_VILLAGE_LIST_PATH}?${query.toString()}`,
-        {
-          method: 'GET',
-          headers: { accept: '*/*' },
-        }
-      );
-
-      const json = await response.json().catch(() => null);
-      if (!response.ok || json?.success === false) {
-        throw new Error(
-          typeof json?.message === 'string' && json.message
-            ? json.message
-            : `Failed to fetch villages (HTTP ${response.status}).`
-        );
+      let items = await fetchVillageListRaw(params);
+      if (items.length === 0 && params.pincode && params.districtId) {
+        const withoutPinParams = { stateId: params.stateId, districtId: params.districtId };
+        const fallbackKey = makeVillageCacheKey(withoutPinParams);
+        items =
+          villagesCache.get(fallbackKey) ?? (await fetchVillageListRaw(withoutPinParams));
+        villagesCache.set(fallbackKey, items);
       }
-
-      const rawList = Array.isArray(json?.data) ? json.data : [];
-      const items: LocationVillageItem[] = rawList
-        .map((item: any): LocationVillageItem | null => {
-          const id = Number(item?.id);
-          const name = typeof item?.name === 'string' ? item.name.trim() : '';
-          if (!Number.isFinite(id) || id <= 0 || !name) return null;
-          return {
-            id,
-            district_id: Number(item?.district_id) || districtId,
-            name,
-          };
-        })
-        .filter((item: LocationVillageItem | null): item is LocationVillageItem => item !== null)
-        .sort((a: LocationVillageItem, b: LocationVillageItem) => a.name.localeCompare(b.name));
-
-      villagesCache.set(districtId, items);
+      villagesCache.set(cacheKey, items);
       return items;
     })().finally(() => {
-      inFlightVillages.delete(districtId);
+      inFlightVillages.delete(cacheKey);
     });
-    inFlightVillages.set(districtId, pending);
+    inFlightVillages.set(cacheKey, pending);
   }
 
   return awaitWithSignal(pending, signal);

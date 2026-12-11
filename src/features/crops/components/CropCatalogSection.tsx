@@ -102,7 +102,7 @@ export const CropCatalogSection: React.FC<CropCatalogSectionProps> = memo(
       filteredCrops.length > initialLimit;
 
     return (
-      <section id={id} className="scroll-mt-24 bg-white rounded-2xl p-5 border border-[#e5ebe7] shadow-xs space-y-4">
+      <section id={id} className="scroll-mt-24 bg-white rounded-2xl p-4 sm:p-5 border border-[#e5ebe7] shadow-xs space-y-3">
         {/* Section Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">

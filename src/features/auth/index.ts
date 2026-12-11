@@ -3,10 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+export { AddFarmModal } from './components/AddFarmModal';
 export { AuthModal } from './components/AuthModal';
 export { ProfileView } from './pages/ProfileView';
 export {
   default as authReducer,
+  addFarmingDetail,
   clearAuthMessages,
   closeAuthModal,
   fetchCropList,
@@ -29,4 +31,5 @@ export {
 } from './store/authSlice';
 export type { AuthState, AuthStep, OtpOrigin } from './store/authSlice';
 export * from './services/authApi';
+export * from './utils/farmingSync';
 export * from './utils/jwt';

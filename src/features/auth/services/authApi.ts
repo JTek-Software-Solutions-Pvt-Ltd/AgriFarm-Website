@@ -5,12 +5,18 @@
 
 import {
   CountryOption,
+  FarmingDetailRecord,
   RegisterRequestPayload,
   UserProfile,
 } from '../../../shared/types';
 import { PUBLIC_PLATFORM_ASSETS } from '../../../shared/data/mockData';
-import { API_BASE_URL, DEFAULT_API_HEADERS } from '../../../shared/config/api';
+import { API_BASE_URL, BACKEND_ORIGIN, DEFAULT_API_HEADERS } from '../../../shared/config/api';
 import { JwtPayload } from '../utils/jwt';
+import {
+  formatHoldingNumericString,
+  parseHoldingAcres,
+  roundHoldingAcres,
+} from '../utils/farmingSync';
 
 export const AUTH_API_BASE_URL = API_BASE_URL;
 
@@ -19,6 +25,7 @@ export const AUTH_ENDPOINTS = {
   SEND_OTP: '/api/auth/send-otp',
   VERIFY_OTP: '/api/auth/verify-otp',
   CROP_LIST: '/api/crop/cropList',
+  FARMING_DETAILS: '/api/auth/farmingDetails',
   GET_PROFILE: (userId: string | number) =>
     `/api/auth/profile/${encodeURIComponent(String(userId))}`,
   UPDATE_PROFILE: (userId: string | number) =>
@@ -270,7 +277,7 @@ export function resolveProfilePhotoUrl(rawUrl?: unknown): string {
     return trimmed;
   }
   const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  return `${AUTH_API_BASE_URL}${normalizedPath}`;
+  return `${BACKEND_ORIGIN}${normalizedPath}`;
 }
 
 /**
@@ -404,10 +411,14 @@ export function mapApiUserToProfile(
     const trimmed = val.trim();
     return trimmed || undefined;
   };
-  const primaryFarming =
-    Array.isArray(apiObj.farming_details) && apiObj.farming_details.length > 0
-      ? apiObj.farming_details[0]
-      : null;
+  const farmingDetails = normalizeFarmingDetailsList(apiObj.farming_details);
+  const matchedCropFarming =
+    (cropId ? farmingDetails.find((f) => f.crop_id === cropId) : undefined) ?? null;
+  const primaryFarming = matchedCropFarming ?? farmingDetails[0] ?? null;
+
+  const resolvedCropId = cropId ?? primaryFarming?.crop_id;
+  const resolvedPrimaryCrop =
+    primaryCrop ?? (primaryFarming?.crop_name || undefined);
 
   const countryId = parseOptionalCropId(apiObj.country_id ?? apiObj.countryId) ?? resolveCountryId(country);
   const cropVariety = parseOptStr(apiObj.crop_variety ?? primaryFarming?.crop_variety);
@@ -432,18 +443,27 @@ export function mapApiUserToProfile(
   );
   const farmingCrop = parseOptStr(apiObj.farming_crop ?? primaryFarming?.crop_name);
 
-  const rawFarmHolding =
+  const rawServerHolding =
     apiObj.farm_holding ??
     apiObj.farmHolding ??
     apiObj.holding ??
-    primaryFarming?.farm_holding ??
     registerFallback?.farm_holding;
-  const farmHolding =
-    rawFarmHolding !== undefined &&
-    rawFarmHolding !== null &&
-    String(rawFarmHolding).trim() !== ''
-      ? String(rawFarmHolding).trim()
+  const serverHoldingNum = parseHoldingAcres(rawServerHolding);
+  const cropsSumHolding = farmingDetails.reduce(
+    (sum, item) => roundHoldingAcres(sum + parseHoldingAcres(item.farm_holding)),
+    0
+  );
+  let farmHolding =
+    rawServerHolding !== undefined &&
+    rawServerHolding !== null &&
+    String(rawServerHolding).trim() !== ''
+      ? String(rawServerHolding).trim()
       : '';
+  if (cropsSumHolding > 0 && (serverHoldingNum <= 0 || cropsSumHolding > serverHoldingNum)) {
+    farmHolding = formatHoldingNumericString(cropsSumHolding);
+  } else if (!farmHolding && primaryFarming?.farm_holding) {
+    farmHolding = primaryFarming.farm_holding;
+  }
 
   return {
     id: `farmer-${rawIdStr}`,
@@ -466,8 +486,8 @@ export function mapApiUserToProfile(
     village: village || undefined,
     ...(villageId ? { villageId } : {}),
     pincode: pincode || undefined,
-    cropId,
-    ...(primaryCrop ? { primaryCrop } : {}),
+    ...(resolvedCropId ? { cropId: resolvedCropId } : {}),
+    ...(resolvedPrimaryCrop ? { primaryCrop: resolvedPrimaryCrop } : {}),
     ...(cropVariety ? { cropVariety } : {}),
     ...(cultivationStartDate ? { cultivationStartDate } : {}),
     ...(expectedHarvestDate ? { expectedHarvestDate } : {}),
@@ -479,6 +499,7 @@ export function mapApiUserToProfile(
     ...(farmingDetailsId ? { farmingDetailsId } : {}),
     ...(farmingCropId ? { farmingCropId } : {}),
     ...(farmingCrop ? { farmingCrop } : {}),
+    ...(farmingDetails.length > 0 ? { farmingDetails } : {}),
     ...(hasCoords ? { latitude: latCandidate, longitude: lngCandidate } : {}),
     ...(imdDistrictId ? { imdDistrictId } : {}),
     ...(cityForecastStationCode ? { cityForecastStationCode } : {}),
@@ -495,10 +516,57 @@ export function mapApiUserToProfile(
     registeredParcelsCount:
       typeof apiObj.registeredParcelsCount === 'number'
         ? apiObj.registeredParcelsCount
-        : 0,
+        : farmingDetails.length,
     avatar: avatarCandidate,
     landscape: apiObj.landscape || PUBLIC_PLATFORM_ASSETS.landscape,
   };
+}
+
+export function normalizeFarmingDetailRecord(raw: any): FarmingDetailRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const idNum = Number(raw.id ?? raw.farming_details_id);
+  const cropIdNum = Number(raw.crop_id ?? raw.farming_crop_id);
+  if (!Number.isFinite(idNum) || idNum <= 0 || !Number.isFinite(cropIdNum) || cropIdNum <= 0) {
+    return null;
+  }
+
+  const formatDate = (val: unknown): string => {
+    if (typeof val !== 'string') return '';
+    const trimmed = val.trim();
+    if (!trimmed) return '';
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+    return match ? match[1] : trimmed;
+  };
+  const toText = (val: unknown): string =>
+    val !== null && val !== undefined ? String(val).trim() : '';
+
+  return {
+    id: Math.trunc(idNum),
+    crop_id: Math.trunc(cropIdNum),
+    crop_name: toText(raw.crop_name ?? raw.farming_crop),
+    farm_holding: toText(raw.farm_holding),
+    crop_variety: toText(raw.crop_variety),
+    cultivation_start_date: formatDate(raw.cultivation_start_date),
+    expected_harvest_date: formatDate(raw.expected_harvest_date),
+    farming_type: toText(raw.farming_type),
+    irrigation_method: toText(raw.irrigation_method),
+    soil_type: toText(raw.soil_type),
+    sowing_method: toText(raw.sowing_method),
+    water_source: toText(raw.water_source),
+  };
+}
+
+export function normalizeFarmingDetailsList(rawList: unknown): FarmingDetailRecord[] {
+  if (!Array.isArray(rawList)) return [];
+  const seenIds = new Set<number>();
+  const items: FarmingDetailRecord[] = [];
+  for (const raw of rawList) {
+    const normalized = normalizeFarmingDetailRecord(raw);
+    if (!normalized || seenIds.has(normalized.id)) continue;
+    seenIds.add(normalized.id);
+    items.push(normalized);
+  }
+  return items;
 }
 
 export { detectCurrentAddress } from '../../../shared/services/geolocation';

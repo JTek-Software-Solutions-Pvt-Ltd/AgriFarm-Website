@@ -7,18 +7,30 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { ActiveTab } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
+import { setAddFarmModalOpen } from '../../../app/store/uiSlice';
 import {
+  computeFarmHoldingSync,
   decodeJwtPayload,
   fetchCropList,
+  formatHoldingNumericString,
+  getExistingFarmerCrops,
   openAuthModal,
   resolveNumericUserId,
+  resolvePrimaryCropId,
   selectAuthToken,
   selectAuthUser,
   selectCropOptionsUi,
   selectIsAuthenticated,
+  selectProfileUi,
 } from '../../auth';
-import { CropCatalogSection } from '../../crops';
+import {
+  CropCatalogSection,
+  CropRecommendationsSection,
+  buildDefaultCropRecommendInput,
+  useCropRecommendations,
+} from '../../crops';
 import { useNearestMandis } from '../../market/hooks/useNearestMandis';
+import { useCropPriceCompare } from '../../market/hooks/useCropPriceCompare';
 import {
   buildChronologicalSprayWindow,
   degreesToCompass,
@@ -27,11 +39,9 @@ import {
   formatCoords,
   formatForecastDate,
   formatIsoTimeShort,
-  getActiveImdWarningEntries,
   openLocationModal,
   resolveProfileImdIds,
   selectWeatherAdvisoryUi,
-  selectWeatherImdUi,
   selectWeatherUi,
 } from '../../weather';
 import { useWeatherAdvisorySync } from '../../weather/hooks/useWeatherAdvisorySync';
@@ -39,6 +49,7 @@ import { useResolvedLocationIds } from '../../../shared/hooks/useResolvedLocatio
 import {
   formatFarmHoldingAcres,
   formatFullDisplayDate,
+  formatMandiCompareRefLabel,
   formatMandiMarketDate,
   formatMandiUpdatedRelative,
   getCurrentAgriSeason,
@@ -49,11 +60,11 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
-  BellRing,
   CloudRain,
   CloudSun,
   LogIn,
   MapPin,
+  Plus,
   RefreshCw,
   Sparkles,
   Sprout,
@@ -219,9 +230,9 @@ const OverviewWeatherSection = memo<{ onOpenWeather: () => void }>(({ onOpenWeat
   return (
     <section
       id="overview-weather"
-      className="scroll-mt-24 bg-white rounded-2xl p-6 border border-[#e5ebe7] shadow-xs space-y-5"
+      className="scroll-mt-24 bg-white rounded-2xl p-4 sm:p-5 border border-[#e5ebe7] shadow-xs space-y-4"
     >
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-gray-100 pb-5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-gray-100 pb-3.5">
         <div className="flex items-start gap-4">
           <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
             <span className="material-symbols-outlined notranslate text-[28px]" translate="no">
@@ -466,7 +477,7 @@ const OverviewWeatherSection = memo<{ onOpenWeather: () => void }>(({ onOpenWeat
   );
 });
 
-export const OverviewView: React.FC<OverviewViewProps> = ({
+export const OverviewView: React.FC<OverviewViewProps> = memo(({
   setActiveTab: propSetActiveTab,
   onNavigateTab,
   onOpenScanModal: propOnOpenScanModal,
@@ -475,20 +486,35 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onOpenDostAi,
   onOpenReportOutbreak,
 }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
   const token = useAppSelector(selectAuthToken);
+  const { profileLoaded, profileError } = useAppSelector(selectProfileUi);
   const { crops: cropOptions, cropsLoading, cropsLoaded, cropsError } =
     useAppSelector(selectCropOptionsUi);
   const { location, current, forecast, hourly, loading } = useAppSelector(selectWeatherUi);
   const { advisory, advisoryLoading } = useAppSelector(selectWeatherAdvisoryUi);
-  const { warnings: imdWarnings } = useAppSelector(selectWeatherImdUi);
   const now = useLiveNow();
 
-  const setActiveTab = onNavigateTab || propSetActiveTab || (() => {});
-  const onOpenAiChat = onOpenDostAi || propOnOpenAiChat || (() => {});
+  const setActiveTab = useCallback(
+    (tab: ActiveTab) => {
+      if (onNavigateTab) {
+        onNavigateTab(tab);
+      } else if (propSetActiveTab) {
+        propSetActiveTab(tab);
+      }
+    },
+    [onNavigateTab, propSetActiveTab]
+  );
+  const onOpenAiChat = useCallback(() => {
+    if (onOpenDostAi) {
+      onOpenDostAi();
+    } else if (propOnOpenAiChat) {
+      propOnOpenAiChat();
+    }
+  }, [onOpenDostAi, propOnOpenAiChat]);
   void onOpenScanCrop;
   void propOnOpenScanModal;
   void onOpenReportOutbreak;
@@ -507,20 +533,60 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
   }, [decodedJwt, user]);
 
-  // Dynamic selected crop for My Crop Overview & live Mandi feed (defaults to farmer's registered crop or first live crop)
-  const [selectedCropId, setSelectedCropId] = useState<number>(() =>
-    user?.cropId && user.cropId > 0 ? user.cropId : 0
+  const farmingPlots = useMemo(
+    () => (isAuthenticated && Array.isArray(user?.farmingDetails) ? user.farmingDetails : []),
+    [isAuthenticated, user?.farmingDetails]
   );
+
+  // Incorporate primary crop with the farmer's existing registered crops
+  const overviewCropOptions = useMemo(
+    () => (isAuthenticated ? getExistingFarmerCrops(user, cropOptions) : []),
+    [cropOptions, isAuthenticated, user]
+  );
+
+  const holdingSync = useMemo(
+    () =>
+      computeFarmHoldingSync(
+        isAuthenticated ? user?.holding : '',
+        farmingPlots,
+        cropOptions
+      ),
+    [cropOptions, farmingPlots, isAuthenticated, user?.holding]
+  );
+
+  const resolvedPrimaryCropId = useMemo(
+    () => (isAuthenticated ? resolvePrimaryCropId(user, overviewCropOptions) : 0),
+    [isAuthenticated, overviewCropOptions, user]
+  );
+
+  // Dynamic selected crop for My Crop Overview & live Mandi feed (strictly from user's own crops)
+  const [selectedCropId, setSelectedCropId] = useState<number>(() => resolvedPrimaryCropId);
   const hasManualCropRef = useRef(false);
 
   useEffect(() => {
-    if (hasManualCropRef.current) return;
-    if (isAuthenticated && user?.cropId && user.cropId > 0) {
-      setSelectedCropId(user.cropId);
-    } else if (cropOptions.length > 0 && selectedCropId <= 0) {
-      setSelectedCropId(cropOptions[0].id);
+    if (!isAuthenticated) {
+      hasManualCropRef.current = false;
+      if (selectedCropId !== 0) setSelectedCropId(0);
+      return;
     }
-  }, [cropOptions, isAuthenticated, selectedCropId, user?.cropId]);
+    if (overviewCropOptions.length === 0) {
+      if (selectedCropId !== 0) setSelectedCropId(0);
+      return;
+    }
+    if (
+      !hasManualCropRef.current ||
+      !overviewCropOptions.some((c) => c.id === selectedCropId)
+    ) {
+      const preferredId =
+        resolvedPrimaryCropId > 0 &&
+        overviewCropOptions.some((c) => c.id === resolvedPrimaryCropId)
+          ? resolvedPrimaryCropId
+          : overviewCropOptions[0].id;
+      if (selectedCropId !== preferredId) {
+        setSelectedCropId(preferredId);
+      }
+    }
+  }, [isAuthenticated, overviewCropOptions, resolvedPrimaryCropId, selectedCropId]);
 
   const handleSelectOverviewCrop = useCallback((cropId: number) => {
     hasManualCropRef.current = true;
@@ -528,26 +594,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   }, []);
 
   const resolvedCropMeta = useMemo(() => {
-    const found = cropOptions.find((c) => c.id === selectedCropId);
-    if (found) return found;
-    if (selectedCropId > 0 && selectedCropId === user?.cropId && user?.primaryCrop) {
-      return { id: selectedCropId, label: user.primaryCrop, category: null, season: null };
-    }
-    return null;
-  }, [cropOptions, selectedCropId, user?.cropId, user?.primaryCrop]);
+    if (!isAuthenticated || selectedCropId <= 0) return null;
+    return overviewCropOptions.find((c) => c.id === selectedCropId) ?? null;
+  }, [isAuthenticated, overviewCropOptions, selectedCropId]);
 
-  const overviewCropOptions = useMemo(() => {
-    if (cropOptions.length === 0) {
-      return resolvedCropMeta ? [resolvedCropMeta] : [];
-    }
-    if (resolvedCropMeta && !cropOptions.some((c) => c.id === resolvedCropMeta.id)) {
-      return [resolvedCropMeta, ...cropOptions];
-    }
-    return cropOptions;
-  }, [cropOptions, resolvedCropMeta]);
-
-  // Shared deduplicated weather advisory & IMD warning sync (waits for profile/location readiness)
-  useWeatherAdvisorySync({ includeImdDistrict: true });
+  // Shared deduplicated weather advisory sync (waits for profile/location readiness)
+  useWeatherAdvisorySync({ includeImdDistrict: false });
 
   // Fetch live nearest mandis using cached location ID resolution (prevents waterfall cancellations)
   const defaultState = useMemo(
@@ -589,8 +641,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
   });
 
-  const mandisError = mandisHookError || mandisInfoMessage;
-
   const bestMandi = useMemo(() => {
     if (nearestMandis.length === 0) return null;
     const row = nearestMandis[0];
@@ -603,6 +653,28 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     };
   }, [nearestMandis]);
 
+  const waitingForCompareDeps =
+    resolvingLocationIds ||
+    (isAuthenticated && resolvedAuthUserId === null) ||
+    ((!resolvedStateId || !resolvedDistrictId) && mandisLoading);
+
+  const {
+    comparisons: priceComparisons,
+    compareByMandiId,
+    loading: compareLoading,
+    refetch: refetchCompare,
+  } = useCropPriceCompare({
+    cropId: selectedCropId,
+    days: 2,
+    stateId: resolvedStateId ?? bestMandi?.state_id,
+    districtId: resolvedDistrictId ?? bestMandi?.district_id,
+    enabled: selectedCropId > 0,
+    waitingForDeps: waitingForCompareDeps,
+    fallbackToWiderWindow: true,
+  });
+
+  const mandisError = mandisHookError || mandisInfoMessage;
+
   const bestMandiMeta = useMemo(() => {
     if (!bestMandi) return null;
     const unitLabel = bestMandi.price_unit === 'Quintal' ? 'Qtl' : bestMandi.price_unit;
@@ -612,32 +684,106 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       ? `${bestMandi.distance_km!.toFixed(1)} km away`
       : null;
 
+    const matchedCompare =
+      compareByMandiId.get(bestMandi.mandi_id) ??
+      priceComparisons.find(
+        (c) => c.previous_modal_price !== null && c.price_trend !== 'NO_PREVIOUS_DATA'
+      ) ??
+      priceComparisons[0] ??
+      null;
+
+    const hasMatchedHistory = Boolean(
+      matchedCompare &&
+        matchedCompare.previous_modal_price !== null &&
+        matchedCompare.price_difference !== null &&
+        matchedCompare.price_trend !== 'NO_PREVIOUS_DATA'
+    );
+
     let trendDirection: 'up' | 'down' | 'flat' | null = null;
+    let trendBadge: string | null = null;
+    let trendBasis: string | null = null;
     let trendLabel: string | null = null;
-    if (
+    let previousRateLine: string | null = null;
+
+    if (matchedCompare && hasMatchedHistory) {
+      const diff = Math.round(matchedCompare.price_difference ?? 0);
+      const pct = matchedCompare.price_change_percentage ?? 0;
+      const pctText =
+        pct !== 0 ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)` : ' (0.0%)';
+      trendDirection =
+        matchedCompare.price_trend === 'INCREASED' || diff > 0
+          ? 'up'
+          : matchedCompare.price_trend === 'DECREASED' || diff < 0
+            ? 'down'
+            : 'flat';
+      trendBadge =
+        trendDirection === 'up'
+          ? `↑ +₹${Math.abs(diff).toLocaleString('en-IN')}${pctText}`
+          : trendDirection === 'down'
+            ? `↓ -₹${Math.abs(diff).toLocaleString('en-IN')}${pctText}`
+            : `⇄ ₹0${pctText}`;
+      trendBasis = formatMandiCompareRefLabel(
+        matchedCompare.market_date,
+        matchedCompare.previous_market_date
+      );
+      trendLabel = `${trendBadge} ${trendBasis}`;
+
+      const prevDateFmt = matchedCompare.previous_market_date
+        ? formatMandiMarketDate(matchedCompare.previous_market_date)
+        : null;
+      const mandiNote =
+        matchedCompare.mandi_id !== bestMandi.mandi_id
+          ? ` · ${matchedCompare.mandi_name}`
+          : '';
+      const varietyNote = matchedCompare.variety
+        ? ` · ${matchedCompare.variety}${matchedCompare.grade ? ` (${matchedCompare.grade})` : ''}`
+        : '';
+      previousRateLine = `Prev: ₹${matchedCompare.previous_modal_price!.toLocaleString('en-IN')}/${unitLabel}${
+        prevDateFmt && prevDateFmt !== '—' ? ` (${prevDateFmt})` : ''
+      }${mandiNote || varietyNote}`;
+    } else if (
       typeof bestMandi.previous_modal_price === 'number' &&
       Number.isFinite(bestMandi.previous_modal_price) &&
       bestMandi.previous_modal_price > 0
     ) {
       const diff = Math.round(bestMandi.modal_price - bestMandi.previous_modal_price);
+      const pct =
+        bestMandi.previous_modal_price > 0
+          ? ((bestMandi.modal_price - bestMandi.previous_modal_price) /
+              bestMandi.previous_modal_price) *
+            100
+          : 0;
+      const pctText = ` (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)`;
       trendDirection = diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat';
-      trendLabel =
+      trendBadge =
         diff > 0
-          ? `↑ ₹${diff.toLocaleString('en-IN')} vs yesterday`
+          ? `↑ +₹${diff.toLocaleString('en-IN')}${pctText}`
           : diff < 0
-            ? `↓ ₹${Math.abs(diff).toLocaleString('en-IN')} vs yesterday`
-            : '— No change vs yesterday';
+            ? `↓ -₹${Math.abs(diff).toLocaleString('en-IN')}${pctText}`
+            : `⇄ ₹0 (0.0%)`;
+      trendBasis = 'vs yesterday';
+      trendLabel = `${trendBadge} ${trendBasis}`;
+      previousRateLine = `Prev: ₹${bestMandi.previous_modal_price.toLocaleString('en-IN')}/${unitLabel} (yesterday)`;
     } else if (nearestMandis.length > 1) {
       const avgModal =
         nearestMandis.reduce((sum, m) => sum + m.modal_price, 0) / nearestMandis.length;
       const diff = Math.round(bestMandi.modal_price - avgModal);
+      const pct = avgModal > 0 ? ((bestMandi.modal_price - avgModal) / avgModal) * 100 : 0;
+      const pctText = pct !== 0 ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)` : '';
       trendDirection = diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat';
-      trendLabel =
+      trendBadge =
         diff > 0
-          ? `↑ ₹${diff.toLocaleString('en-IN')} vs area avg`
+          ? `↑ +₹${diff.toLocaleString('en-IN')}${pctText}`
           : diff < 0
-            ? `↓ ₹${Math.abs(diff).toLocaleString('en-IN')} vs area avg`
-            : '— At area avg';
+            ? `↓ -₹${Math.abs(diff).toLocaleString('en-IN')}${pctText}`
+            : '⇄ At area avg';
+      trendBasis = diff !== 0 ? 'vs area avg' : '';
+      trendLabel = trendBasis ? `${trendBadge} ${trendBasis}` : trendBadge;
+      previousRateLine = `Area avg (${nearestMandis.length} mandis): ₹${Math.round(avgModal).toLocaleString('en-IN')}/${unitLabel}`;
+    } else {
+      previousRateLine = matchedCompare?.variety
+        ? `Variety: ${matchedCompare.variety}${matchedCompare.grade ? ` (${matchedCompare.grade})` : ''} · No prior quote`
+        : 'Prior day quote not yet reported';
     }
 
     const mspLabel =
@@ -654,7 +800,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           ? `${bestMandi.trade_count} trades reported`
           : bestMandi.min_price === bestMandi.max_price
             ? 'Single rate reported'
-            : `Range: ₹${bestMandi.min_price.toLocaleString('en-IN')} – ₹${bestMandi.max_price.toLocaleString('en-IN')}`;
+            : `Range: ₹${bestMandi.min_price.toLocaleString('en-IN')}–₹${bestMandi.max_price.toLocaleString('en-IN')}`;
 
     const arrivalsLabel =
       typeof bestMandi.arrivals === 'number' &&
@@ -664,6 +810,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         : null;
 
     const spreadLine = [tradeOrRangeLabel, arrivalsLabel, mspLabel].filter(Boolean).join(' · ');
+    const rangeAndMspLine = [
+      bestMandi.min_price !== bestMandi.max_price
+        ? `Range: ₹${bestMandi.min_price.toLocaleString('en-IN')}–₹${bestMandi.max_price.toLocaleString('en-IN')}`
+        : 'Single rate reported',
+      mspLabel,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     const footerMetaLine = [
       distanceLabel,
       formattedDate !== '—' ? formattedDate : null,
@@ -677,13 +831,18 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       formattedDate,
       relativeUpdated,
       distanceLabel,
+      matchedCompare,
       trendDirection,
+      trendBadge,
+      trendBasis,
       trendLabel,
+      previousRateLine,
       mspLabel,
       spreadLine,
+      rangeAndMspLine,
       footerMetaLine,
     };
-  }, [bestMandi, nearestMandis, now]);
+  }, [bestMandi, compareByMandiId, nearestMandis, now, priceComparisons]);
 
   const activeDistrict = useMemo(
     () => location.district || user?.district || location.label.split(',')[0].trim() || 'Regional',
@@ -691,6 +850,64 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   );
 
   const activeSeason = useMemo(() => getCurrentAgriSeason(now), [now]);
+
+  const primaryRecommendPlot = useMemo(
+    () =>
+      (user?.farmingDetailsId &&
+        farmingPlots.find((p) => p.id === user.farmingDetailsId)) ||
+      farmingPlots[0] ||
+      null,
+    [farmingPlots, user?.farmingDetailsId]
+  );
+
+  const matchedActivePlot = useMemo(
+    () => farmingPlots.find((p) => p.crop_id === selectedCropId) ?? primaryRecommendPlot,
+    [farmingPlots, primaryRecommendPlot, selectedCropId]
+  );
+
+  const baseRecommendInput = useMemo(
+    () =>
+      buildDefaultCropRecommendInput({
+        userId: resolvedAuthUserId,
+        locationLabel: location.label,
+        state: defaultState,
+        district: defaultDistrict,
+        user: isAuthenticated ? user : null,
+        activeFarmPlot: primaryRecommendPlot,
+        soilTypeFallback: advisory?.crop_information?.soil_type || undefined,
+        seasonLabel: activeSeason,
+        language,
+        topN: 5,
+      }),
+    [
+      activeSeason,
+      advisory?.crop_information?.soil_type,
+      defaultDistrict,
+      defaultState,
+      isAuthenticated,
+      language,
+      location.label,
+      primaryRecommendPlot,
+      resolvedAuthUserId,
+      user,
+    ]
+  );
+
+  const waitingForRecommendDeps =
+    resolvingLocationIds ||
+    (isAuthenticated && (resolvedAuthUserId === null || (!profileLoaded && !profileError)));
+
+  const {
+    data: recommendData,
+    loading: recommendLoading,
+    error: recommendError,
+    submitRecommendations,
+    refetch: refetchRecommendations,
+  } = useCropRecommendations({
+    baseInput: baseRecommendInput,
+    enabled: true,
+    waitingForDeps: waitingForRecommendDeps,
+  });
 
   const weatherOverview = useMemo(() => {
     const next48Rain = forecast.slice(0, 2).reduce((acc, d) => acc + d.precipitation_sum, 0);
@@ -738,78 +955,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     };
   }, [current, forecast, hourly, loading, location.label]);
 
-  // Live alerts from IMD warnings + AI Weather Advisory + current forecast
-  const liveFieldAlerts = useMemo(() => {
-    const alerts: Array<{
-      id: string;
-      title: string;
-      description: string;
-      source: string;
-      severity: 'high' | 'medium' | 'normal';
-      targetTab: ActiveTab;
-    }> = [];
-
-    const activeImdList = getActiveImdWarningEntries(imdWarnings);
-    if (activeImdList.length > 0) {
-      activeImdList.slice(0, 3).forEach((w, idx) => {
-        alerts.push({
-          id: `imd-warn-${w.day}-${idx}`,
-          title: `${w.dayLabel}: ${w.label}`,
-          description: [
-            w.district ? `District: ${w.district}` : null,
-            w.dateLabel ? `Issued: ${w.dateLabel}` : null,
-          ]
-            .filter(Boolean)
-            .join(' · '),
-          source: 'IMD Official Warning',
-          severity: w.severity,
-          targetTab: 'weather',
-        });
-      });
-    }
-
-    if (advisory?.advisory?.weather_alerts?.length) {
-      advisory.advisory.weather_alerts.slice(0, 3).forEach((al, idx) => {
-        const sevRaw = String(al.severity || '').toLowerCase();
-        alerts.push({
-          id: `adv-alert-${idx}`,
-          title: al.type || 'AI Field Advisory Alert',
-          description: al.farmer_action || al.description || '',
-          source: 'AI Weather Advisory',
-          severity: sevRaw === 'high' || sevRaw === 'critical' ? 'high' : 'medium',
-          targetTab: 'weather',
-        });
-      });
-    }
-
-    if (alerts.length === 0 && current) {
-      alerts.push({
-        id: 'live-field-status',
-        title: weatherOverview.severeWeather
-          ? `High Wind / Rain Watch in ${activeDistrict}`
-          : `Normal Microclimate in ${activeDistrict}`,
-        description: `Temp ${Math.round(current.temperature_2m)}°C · Humidity ${
-          current.relative_humidity_2m
-        }% · Gusts ${weatherOverview.maxWindGust} km/h · 48h Rain ${weatherOverview.next48Rain} mm.`,
-        source: 'Live Weather Station',
-        severity: weatherOverview.severeWeather ? 'high' : 'normal',
-        targetTab: 'weather',
-      });
-    }
-
-    return alerts.slice(0, 4);
-  }, [
-    activeDistrict,
-    advisory?.advisory?.weather_alerts,
-    current,
-    imdWarnings,
-    weatherOverview.maxWindGust,
-    weatherOverview.next48Rain,
-    weatherOverview.severeWeather,
-  ]);
-
-  const mandisPreview = useMemo(() => nearestMandis.slice(0, 5), [nearestMandis]);
-
   const scrollToOverviewSection = useCallback((anchorId: string) => {
     const el = document.getElementById(anchorId);
     if (el) {
@@ -838,22 +983,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         icon: CloudSun,
       },
       {
-        id: 'overview-crops',
-        label: 'Crop Catalog',
-        category: 'Directory',
-        icon: Sprout,
-      },
-      {
-        id: 'overview-mandis',
-        label: 'Nearest Mandis',
-        category: 'Market',
-        icon: TrendingUp,
-      },
-      {
-        id: 'overview-alerts',
-        label: 'Field Alerts',
-        category: 'Advisories',
-        icon: BellRing,
+        id: 'overview-crop-recommendations',
+        label: 'Crop Planner',
+        category: 'AI Picks',
+        icon: Sparkles,
       },
     ],
     []
@@ -882,10 +1015,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     bestMandi?.crop_name || resolvedCropMeta?.label || (cropsLoading ? 'Loading...' : '');
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-4 animate-in fade-in duration-300">
       {/* Top Greeting & Search / Action Row */}
-      <div className="space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
               <span className="notranslate" translate="no">
@@ -918,10 +1051,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
-        {/* Category Quick-Jump Boxes for Overview Sections */}
+        {/* Category Quick-Jump Boxes for Dashboard Sections */}
         <nav
-          aria-label="Overview quick navigation"
-          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"
+          aria-label="Dashboard quick navigation"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
         >
           {overviewQuickJumps.map((item) => {
             const Icon = item.icon;
@@ -950,8 +1083,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
         {/* Live Weather & Advisory Status Banner */}
         {weatherOverview.severeWeather ? (
-          <div className="w-full p-4 sm:p-5 rounded-2xl bg-red-50 border border-red-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
+          <div className="w-full p-3.5 sm:p-4 rounded-2xl bg-red-50 border border-red-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
@@ -976,7 +1109,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="w-full p-4 sm:p-5 rounded-2xl bg-[#f1f8f3] border border-[#cbe1d2] flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="w-full p-3.5 sm:p-4 rounded-2xl bg-[#f1f8f3] border border-[#cbe1d2] flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-start gap-3.5">
               <div className="w-10 h-10 rounded-xl bg-[#175638] text-white flex items-center justify-center shrink-0">
                 <span
@@ -1061,7 +1194,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         {/* KPI 2: Live Rainfall Outlook */}
         <OverviewNextRainfallKpi onOpenWeather={() => setActiveTab('weather')} />
 
-        {/* KPI 3: Live Nearest Mandi Rate */}
+        {/* KPI 3: Live Nearest Mandi Rate + Detailed Price Compare */}
         <button
           type="button"
           onClick={() => setActiveTab('market-prices')}
@@ -1072,7 +1205,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <TrendingUp className="w-4 h-4" />
             </div>
             <span className="text-[11px] font-semibold text-[#175638] truncate">
-              {mandisLoading
+              {mandisLoading || compareLoading
                 ? 'Syncing...'
                 : [
                     bestMandiMeta?.distanceLabel,
@@ -1108,22 +1241,28 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       ? 'text-[#175638]'
                       : bestMandiMeta.trendDirection === 'down'
                         ? 'text-red-700'
-                        : 'text-slate-500'
+                        : 'text-slate-600'
                   }`}
                 >
                   {bestMandiMeta.trendLabel}
                 </span>
               )}
             </div>
-            <span className="text-[11px] text-slate-500 mt-0.5 block truncate">
+            {bestMandi && bestMandiMeta && (
+              <div className="mt-2 pt-2 border-t border-[#eef4ee] space-y-0.5 text-[11px] text-slate-600 tabular-nums">
+                {bestMandiMeta.previousRateLine && (
+                  <div className="truncate font-medium text-slate-700">
+                    {bestMandiMeta.previousRateLine}
+                  </div>
+                )}
+                <div className="truncate text-slate-500">
+                  {bestMandiMeta.rangeAndMspLine}
+                </div>
+              </div>
+            )}
+            <span className="text-[11px] text-slate-500 mt-1 block truncate">
               {bestMandi
-                ? [
-                    bestMandi.mandi_name,
-                    bestMandiMeta?.mspLabel ||
-                      (bestMandi.min_price !== bestMandi.max_price
-                        ? `₹${bestMandi.min_price.toLocaleString('en-IN')}–₹${bestMandi.max_price.toLocaleString('en-IN')}`
-                        : bestMandiMeta?.relativeUpdated),
-                  ]
+                ? [bestMandi.mandi_name, bestMandiMeta?.relativeUpdated]
                     .filter(Boolean)
                     .join(' · ')
                 : 'Open Market Prices'}
@@ -1160,12 +1299,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       {/* Dynamic My Crop Overview (100% API-driven) */}
       <section
         id="overview-my-crop"
-        className="scroll-mt-24 bg-white rounded-2xl p-6 border border-[#d6e5d8] space-y-5"
+        className="scroll-mt-24 bg-white rounded-2xl p-4 sm:p-5 border border-[#d6e5d8] space-y-4"
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#eef4ee]">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-[#eef4ee]">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#f0f7f2] text-[#175638] flex items-center justify-center shrink-0">
-              <Sprout className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-[#f0f7f2] text-[#175638] flex items-center justify-center shrink-0">
+              <Sprout className="w-4.5 h-4.5" />
             </div>
             <div>
               <h2 className="font-serif text-lg font-bold text-[#14382d]">
@@ -1183,43 +1322,52 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="min-w-[210px]">
-              <label
-                htmlFor="overview-crop-select"
-                className="block text-[11px] font-semibold text-slate-600 mb-1"
-              >
-                Active Crop
-              </label>
-              <select
-                id="overview-crop-select"
-                value={selectedCropId || ''}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (val > 0) handleSelectOverviewCrop(val);
-                }}
-                disabled={cropsLoading && overviewCropOptions.length === 0}
-                className="w-full h-9 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-semibold text-slate-900 cursor-pointer"
-              >
-                {overviewCropOptions.length === 0 ? (
-                  <option value="">
-                    {cropsLoading ? 'Loading crops...' : 'No crops available'}
-                  </option>
-                ) : (
-                  overviewCropOptions.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
+          <div className="flex flex-wrap items-end gap-2.5">
+            {isAuthenticated && (
+              <div className="min-w-[200px]">
+                <label
+                  htmlFor="overview-crop-select"
+                  className="block text-[11px] font-semibold text-slate-600 mb-1"
+                >
+                  My Crop
+                </label>
+                <select
+                  id="overview-crop-select"
+                  value={selectedCropId || ''}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (val > 0) handleSelectOverviewCrop(val);
+                  }}
+                  disabled={overviewCropOptions.length === 0}
+                  className="w-full h-9 px-3 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-semibold text-slate-900 cursor-pointer disabled:opacity-60"
+                >
+                  {overviewCropOptions.length === 0 ? (
+                    <option value="">No crops added yet</option>
+                  ) : (
+                    overviewCropOptions.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            )}
 
-            {!isAuthenticated && (
+            {isAuthenticated ? (
+              <button
+                type="button"
+                onClick={() => dispatch(setAddFarmModalOpen(true))}
+                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#e5b54f]" />
+                <span>Add Farm</span>
+              </button>
+            ) : (
               <button
                 type="button"
                 onClick={() => dispatch(openAuthModal())}
-                className="mt-4 inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold transition whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5 text-[#e5b54f]" />
                 <span>{t('auth.signIn')}</span>
@@ -1229,7 +1377,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
 
         {/* 3 Live Columns */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 divide-y lg:divide-y-0 lg:divide-x divide-[#eef4ee]">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-5 divide-y lg:divide-y-0 lg:divide-x divide-[#eef4ee]">
           {/* Column 1: Live Crop & Farm Profile */}
           <div className="space-y-3">
             <div className="text-xs font-semibold text-slate-500">
@@ -1264,11 +1412,35 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   )}
                 </div>
                 <div className="text-xs text-slate-600 space-y-1">
-                  {isAuthenticated && formatFarmHoldingAcres(user?.holding) && (
+                  {isAuthenticated &&
+                    (matchedActivePlot?.farm_holding ||
+                      holdingSync.effectiveTotalHolding > 0 ||
+                      user?.holding) && (
+                      <div>
+                        <span className="text-slate-500">Farm Holding: </span>
+                        <span className="font-semibold text-slate-800">
+                          {matchedActivePlot?.farm_holding
+                            ? `${formatFarmHoldingAcres(matchedActivePlot.farm_holding)}${
+                                holdingSync.effectiveTotalHolding > 0 &&
+                                holdingSync.totalFarmsCount > 1
+                                  ? ` (Total: ${formatHoldingNumericString(
+                                      holdingSync.effectiveTotalHolding
+                                    )} Acres)`
+                                  : ''
+                              }`
+                            : formatFarmHoldingAcres(
+                                holdingSync.effectiveTotalHolding > 0
+                                  ? holdingSync.effectiveTotalHolding
+                                  : user?.holding
+                              )}
+                        </span>
+                      </div>
+                    )}
+                  {isAuthenticated && matchedActivePlot?.crop_variety && (
                     <div>
-                      <span className="text-slate-500">Farm Holding: </span>
+                      <span className="text-slate-500">Variety: </span>
                       <span className="font-semibold text-slate-800">
-                        {formatFarmHoldingAcres(user?.holding)}
+                        {matchedActivePlot.crop_variety}
                       </span>
                     </div>
                   )}
@@ -1278,11 +1450,25 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       {[defaultDistrict, defaultState].filter(Boolean).join(', ') || location.label}
                     </span>
                   </div>
-                  {advisory?.crop_information?.soil_type && (
+                  {(matchedActivePlot?.soil_type ||
+                    user?.soilType ||
+                    advisory?.crop_information?.soil_type) && (
                     <div>
                       <span className="text-slate-500">Soil Type: </span>
                       <span className="font-semibold text-slate-800">
-                        {advisory.crop_information.soil_type}
+                        {matchedActivePlot?.soil_type ||
+                          user?.soilType ||
+                          advisory?.crop_information?.soil_type}
+                      </span>
+                    </div>
+                  )}
+                  {(matchedActivePlot?.irrigation_method || matchedActivePlot?.farming_type) && (
+                    <div>
+                      <span className="text-slate-500">Practice: </span>
+                      <span className="font-semibold text-slate-800">
+                        {[matchedActivePlot.farming_type, matchedActivePlot.irrigation_method]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
                     </div>
                   )}
@@ -1295,6 +1481,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         </span>
                       </div>
                     )}
+                  {isAuthenticated && farmingPlots.length > 1 && (
+                    <div>
+                      <span className="text-slate-500">Registered Farms: </span>
+                      <span className="font-semibold text-[#175638]">
+                        {farmingPlots.length} farms
+                      </span>
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
@@ -1302,7 +1496,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 {cropsError || 'No crop selected.'}
               </p>
             )}
-            <div className="pt-1">
+            <div className="pt-1 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() =>
@@ -1311,7 +1505,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 className="text-xs font-semibold text-[#175638] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <span>
-                  {isAuthenticated ? 'Update primary crop in profile' : 'Sign in to load your crop'}
+                  {isAuthenticated
+                    ? farmingPlots.length > 0
+                      ? 'Manage farms in profile'
+                      : 'Update primary crop in profile'
+                    : 'Sign in to load your crop'}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
@@ -1319,7 +1517,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           {/* Column 2: Live Mandi Price for Active Crop */}
-          <div className="pt-4 lg:pt-0 lg:pl-6 space-y-3">
+          <div className="pt-3 lg:pt-0 lg:pl-5 space-y-2.5">
             {mandisLoading && !bestMandi ? (
               <div className="space-y-2 animate-pulse">
                 <div className="h-6 w-32 bg-slate-200 rounded" />
@@ -1337,7 +1535,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={refetchMandis}
+                      onClick={() => {
+                        refetchMandis();
+                        refetchCompare();
+                      }}
                       disabled={mandisLoading}
                       className="text-[11px] font-semibold text-[#175638] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 shrink-0"
                     >
@@ -1345,11 +1546,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       <span>Refresh</span>
                     </button>
                   </div>
-                  <div className="text-xs font-semibold text-slate-800">
-                    {bestMandi.mandi_name} ({bestMandi.district_name})
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="text-xs font-semibold text-slate-800">
+                      {bestMandi.mandi_name} ({bestMandi.district_name})
+                    </div>
+                    {bestMandiMeta.trendLabel && (
+                      <span
+                        className={`text-[11px] font-semibold tabular-nums ${
+                          bestMandiMeta.trendDirection === 'up'
+                            ? 'text-[#175638]'
+                            : bestMandiMeta.trendDirection === 'down'
+                              ? 'text-red-700'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {bestMandiMeta.trendLabel}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="text-xs text-slate-600 space-y-1 tabular-nums">
+                  {bestMandiMeta.previousRateLine && (
+                    <div className="font-medium text-slate-700">{bestMandiMeta.previousRateLine}</div>
+                  )}
                   {bestMandiMeta.spreadLine && <div>{bestMandiMeta.spreadLine}</div>}
                   {bestMandiMeta.footerMetaLine && <div>{bestMandiMeta.footerMetaLine}</div>}
                 </div>
@@ -1360,7 +1579,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <span className="text-xs font-semibold text-slate-500">Nearest Mandi Rate</span>
                   <button
                     type="button"
-                    onClick={refetchMandis}
+                    onClick={() => {
+                      refetchMandis();
+                      refetchCompare();
+                    }}
                     disabled={mandisLoading}
                     className="text-[11px] font-semibold text-[#175638] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                   >
@@ -1390,7 +1612,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           {/* Column 3: Live Weather & AI Crop Guidance */}
-          <div className="pt-4 lg:pt-0 lg:pl-6 space-y-3">
+          <div className="pt-3 lg:pt-0 lg:pl-5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-500">
                 {advisory?.crop_information?.growth_stage
@@ -1438,140 +1660,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
       </section>
 
+      {/* AI Crop Recommendations Preview (POST /ai/api/v1/crops/recommend) */}
+      <CropRecommendationsSection
+        id="overview-crop-recommendations"
+        variant="compact"
+        data={recommendData}
+        loading={recommendLoading}
+        error={recommendError}
+        baseInput={baseRecommendInput}
+        onSubmitCustom={submitRecommendations}
+        onRefetch={refetchRecommendations}
+        onNavigateTab={setActiveTab}
+        onOpenAiChat={onOpenAiChat}
+      />
+
       {/* Live Weekly Agricultural Weather Intelligence Panel */}
       <OverviewWeatherSection onOpenWeather={() => setActiveTab('weather')} />
 
-      {/* Live API Supported Crops Catalog */}
-      <CropCatalogSection id="overview-crops" onNavigateTab={setActiveTab} initialLimit={18} />
-
-      {/* 2-Column Live Intelligence Row: Nearest Mandis + Live Field Alerts */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: Live Nearest Mandis Table */}
-        <section
-          id="overview-mandis"
-          className="scroll-mt-24 lg:col-span-7 bg-white rounded-2xl p-5 border border-[#e5ebe7] shadow-xs flex flex-col justify-between space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Nearest Mandis{activeCropDisplayName ? ` — ${activeCropDisplayName}` : ''}
-              </h3>
-              <p className="text-xs text-slate-500">
-                Live rates near {[defaultDistrict, defaultState].filter(Boolean).join(', ') || location.label}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('market-prices')}
-              className="text-xs font-semibold text-[#175638] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <span>View all mandis</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {mandisLoading && nearestMandis.length === 0 ? (
-            <div className="space-y-3 animate-pulse">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-10 bg-slate-100 rounded-lg" />
-              ))}
-            </div>
-          ) : mandisPreview.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="text-[11px] text-slate-500 font-semibold border-b border-slate-100">
-                    <th className="pb-2 pr-3">Mandi</th>
-                    <th className="pb-2 pr-3">Distance</th>
-                    <th className="pb-2 pr-3">Min – Max</th>
-                    <th className="pb-2 text-right">Modal Price</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {mandisPreview.map((item) => (
-                    <tr
-                      key={`${item.mandi_id}-${item.crop_id}`}
-                      onClick={() => setActiveTab('market-prices')}
-                      className="hover:bg-[#f8faf7] transition cursor-pointer"
-                    >
-                      <td className="py-2.5 pr-3">
-                        <div className="font-semibold text-[#113e2e]">{item.mandi_name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {item.district_name}, {item.state_name}
-                        </div>
-                      </td>
-                      <td className="py-2.5 pr-3 tabular-nums whitespace-nowrap text-slate-600">
-                        {typeof item.distance_km === 'number' && Number.isFinite(item.distance_km)
-                          ? `${item.distance_km.toFixed(1)} km`
-                          : 'Regional'}
-                      </td>
-                      <td className="py-2.5 pr-3 tabular-nums whitespace-nowrap text-slate-600">
-                        ₹{item.min_price.toLocaleString('en-IN')} – ₹
-                        {item.max_price.toLocaleString('en-IN')}
-                      </td>
-                      <td className="py-2.5 text-right font-bold text-[#14382d] tabular-nums whitespace-nowrap">
-                        ₹{item.modal_price.toLocaleString('en-IN')}/
-                        {item.price_unit === 'Quintal' ? 'Qtl' : item.price_unit}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="py-8 text-center text-xs text-slate-500">
-              {mandisError ||
-                (activeCropDisplayName
-                  ? `No mandi rates found for ${activeCropDisplayName}.`
-                  : 'No mandi rates found.')}
-            </div>
-          )}
-        </section>
-
-        {/* Right: Live Weather & Field Alerts */}
-        <section
-          id="overview-alerts"
-          className="scroll-mt-24 lg:col-span-5 bg-white rounded-2xl p-5 border border-[#e5ebe7] shadow-xs flex flex-col justify-between space-y-4"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">Live Field &amp; Weather Alerts</h3>
-            <button
-              type="button"
-              onClick={() => setActiveTab('weather')}
-              className="text-xs font-semibold text-[#175638] hover:underline cursor-pointer"
-            >
-              Open Weather →
-            </button>
-          </div>
-
-          <div className="divide-y divide-slate-100 text-xs flex-1">
-            {liveFieldAlerts.map((alert) => (
-              <button
-                key={alert.id}
-                type="button"
-                onClick={() => setActiveTab(alert.targetTab)}
-                className="w-full text-left py-2.5 hover:bg-slate-50 px-1 rounded-lg transition cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`font-semibold ${
-                      alert.severity === 'high' ? 'text-red-700' : 'text-slate-900'
-                    }`}
-                  >
-                    {alert.title}
-                  </span>
-                  <span className="text-[11px] text-slate-400 shrink-0">{alert.source}</span>
-                </div>
-                {alert.description && (
-                  <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">
-                    {alert.description}
-                  </p>
-                )}
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
+      {/* Supported Crops Catalog */}
+      <CropCatalogSection
+        id="overview-crops"
+        onNavigateTab={setActiveTab}
+        initialLimit={18}
+      />
     </div>
   );
-};
+});

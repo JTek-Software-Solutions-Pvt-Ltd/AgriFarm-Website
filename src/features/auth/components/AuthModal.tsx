@@ -507,6 +507,9 @@ const RegisterStepForm = memo<RegisterStepProps>(
       }
     }, [district, districtsList, isIndiaSelected, selectedDistrictId]);
 
+    const validVillagePincode =
+      isIndiaSelected && /^\d{6}$/.test(pincode.trim()) ? pincode.trim() : undefined;
+
     useEffect(() => {
       if (!isIndiaSelected || !selectedDistrictId) {
         setVillagesList([]);
@@ -514,7 +517,14 @@ const RegisterStepForm = memo<RegisterStepProps>(
       }
       const controller = new AbortController();
       setVillagesLoading(true);
-      fetchVillageListApi(selectedDistrictId, controller.signal)
+      fetchVillageListApi(
+        {
+          stateId: selectedStateId,
+          districtId: selectedDistrictId,
+          pincode: validVillagePincode,
+        },
+        controller.signal
+      )
         .then((list) => {
           if (!controller.signal.aborted) {
             setVillagesList(list);
@@ -529,7 +539,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
           if (!controller.signal.aborted) setVillagesLoading(false);
         });
       return () => controller.abort();
-    }, [isIndiaSelected, selectedDistrictId]);
+    }, [isIndiaSelected, selectedStateId, selectedDistrictId, validVillagePincode]);
 
     useEffect(() => {
       if (initialPhone) {
@@ -1048,7 +1058,11 @@ const RegisterStepForm = memo<RegisterStepProps>(
                         return;
                       }
                       if (val === '__custom_saved__') return;
+                      const matchedVillage = villagesList.find((v) => v.name === val);
                       setVillage(val);
+                      if (!pincode.trim() && matchedVillage?.pincode && /^\d{6}$/.test(matchedVillage.pincode)) {
+                        setPincode(matchedVillage.pincode);
+                      }
                       setCapturedCoords(null);
                       setLocationFeedback(null);
                       clearErr();
@@ -1064,7 +1078,7 @@ const RegisterStepForm = memo<RegisterStepProps>(
                       ) && <option value="__custom_saved__">{village}</option>}
                     {villagesList.map((v) => (
                       <option key={v.id} value={v.name}>
-                        {v.name}
+                        {v.subdistrict_name ? `${v.name} (${v.subdistrict_name})` : v.name}
                       </option>
                     ))}
                     <option value="__custom__">Other (Enter manually)</option>

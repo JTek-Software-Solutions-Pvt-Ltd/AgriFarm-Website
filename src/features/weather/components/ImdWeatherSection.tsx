@@ -161,9 +161,9 @@ export const ImdWeatherSection: React.FC<ImdWeatherSectionProps> = memo(({
   }, [rainfall]);
 
   return (
-    <section className="bg-white rounded-2xl p-6 shadow-sm border border-[#DFEBDE] space-y-5">
+    <section className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-[#DFEBDE] space-y-4">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 pb-3 border-b border-slate-100">
         <div className="flex items-start gap-3.5">
           <div className="w-11 h-11 rounded-2xl bg-[#113E2E] text-[#E5B54F] flex items-center justify-center shrink-0 shadow-xs">
             <Radio className="w-5 h-5" />

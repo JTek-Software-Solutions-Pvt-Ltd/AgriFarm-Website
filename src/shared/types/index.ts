@@ -106,6 +106,70 @@ export interface NearestMandisResponse {
   statusCode?: number;
 }
 
+export interface CropPriceCompareRequest {
+  crop_id: number;
+  days?: number;
+  state_id?: number;
+  district_id?: number;
+}
+
+export type CropPriceTrend =
+  | 'INCREASED'
+  | 'DECREASED'
+  | 'UNCHANGED'
+  | 'NO_PREVIOUS_DATA'
+  | string;
+
+export interface CropPriceHistoryEntry {
+  market_date: string;
+  variety?: string | null;
+  grade?: string | null;
+  min_price: number;
+  max_price: number;
+  modal_price: number;
+  arrival_quantity?: number | null;
+  price_unit: string;
+  source_name?: string | null;
+  previous_market_date: string | null;
+  previous_modal_price: number | null;
+  price_difference: number | null;
+  price_change_percentage: number | null;
+  price_trend: CropPriceTrend;
+}
+
+export interface CropPriceCompareRecord {
+  crop_id: number;
+  crop_name: string;
+  mandi_id: number;
+  mandi_name: string;
+  district_id: number;
+  district_name: string;
+  state_id: number;
+  state_name: string;
+  market_date: string;
+  previous_market_date: string | null;
+  variety?: string | null;
+  grade?: string | null;
+  price_unit: string;
+  min_price: number;
+  max_price: number;
+  modal_price: number;
+  previous_modal_price: number | null;
+  price_difference: number | null;
+  price_change_percentage: number | null;
+  price_trend: CropPriceTrend;
+  price_history: CropPriceHistoryEntry[];
+}
+
+export interface CropPriceCompareResponse {
+  success: boolean;
+  message: string;
+  filters?: CropPriceCompareRequest;
+  total: number;
+  data: CropPriceCompareRecord[];
+  statusCode?: number;
+}
+
 export interface CorporateTender {
   id: string;
   company: string;
@@ -185,6 +249,7 @@ export interface UserProfile {
   farmingDetailsId?: number | null;
   farmingCropId?: number | null;
   farmingCrop?: string | null;
+  farmingDetails?: FarmingDetailRecord[];
   latitude?: number;
   longitude?: number;
   imdDistrictId?: string;
@@ -284,7 +349,15 @@ export interface LocationDistrictItem {
 export interface LocationVillageItem {
   id: number;
   district_id: number;
+  state_id?: number;
   name: string;
+  village_name?: string;
+  village_lgd_code?: number | null;
+  subdistrict_lgd_code?: number | null;
+  subdistrict_name?: string | null;
+  pincode?: string | null;
+  district_name?: string | null;
+  state_name?: string | null;
 }
 
 export interface WeatherLocation {
@@ -733,4 +806,98 @@ export interface ImdWeatherErrors {
   rainfall?: string;
 }
 
+export interface FarmingDetailRecord {
+  id: number;
+  crop_id: number;
+  crop_name: string;
+  farm_holding: string;
+  crop_variety: string;
+  cultivation_start_date: string;
+  expected_harvest_date: string;
+  farming_type: string;
+  irrigation_method: string;
+  soil_type: string;
+  sowing_method: string;
+  water_source: string;
+}
+
+export interface AddFarmingDetailPayload {
+  crop_id: number;
+  crop_variety?: string;
+  cultivation_start_date?: string;
+  expected_harvest_date?: string;
+  farming_type?: string;
+  irrigation_method?: string;
+  soil_type?: string;
+  sowing_method?: string;
+  water_source?: string;
+  farm_holding?: number;
+}
+
+export interface CropRecommendRequest {
+  user_id: number;
+  location?: string | null;
+  state?: string | null;
+  district?: string | null;
+  soil_type?: string | null;
+  season?: string | null;
+  crop_plan?: string | null;
+  water_availability?: string | null;
+  land_size_acres?: number | null;
+  budget_inr?: number | null;
+  previous_crops?: string[];
+  farming_preferences?: string | null;
+  language: string;
+  additional_information?: string | null;
+  top_n?: number;
+}
+
+export interface CropRecommendationItem {
+  rank: number;
+  crop_id: number;
+  crop_name: string;
+  suitability: string;
+  fit_score: number;
+  reasons: string[];
+  considerations: string[];
+  water_and_soil_note: string | null;
+  rotation_or_intercrop_tip: string | null;
+  first_steps: string[];
+}
+
+export interface CropRecommendResponse {
+  success: boolean;
+  user_id: number;
+  farmer_profile?: Record<string, unknown> | null;
+  current_crop?: {
+    crop_id?: number | null;
+    crop_name?: string | null;
+    cultivation_status?: string | null;
+  } | null;
+  previous_crops?: string[];
+  season_used?: string | null;
+  season_resolution?: {
+    resolved_season?: string | null;
+    detection_method?: string | null;
+    farmer_provided_season?: boolean;
+    crop_plan?: string | null;
+    confidence?: string | null;
+    explanation?: string | null;
+  } | null;
+  current_crop_excluded_from_candidates?: boolean;
+  total_crops_considered?: number;
+  recommendation: {
+    summary: string;
+    recommendations: CropRecommendationItem[];
+    crops_to_avoid: Array<string | { crop_name?: string; name?: string; reason?: string }>;
+    assumptions_made: string[];
+    confidence: string;
+    missing_information: string[];
+    questions_for_farmer: string[];
+    next_steps: string[];
+    disclaimer?: string;
+    model?: string;
+    provider?: string;
+  };
+}
 

@@ -5,6 +5,7 @@ import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import {
   selectCalendarTasks,
   setActiveTab as setActiveTabAction,
+  setAddFarmModalOpen,
   toggleCalendarTask,
 } from '../../../app/store/uiSlice';
 import {
@@ -213,7 +214,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-4 animate-in fade-in duration-300">
       {/* Top Header & Breadcrumb */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-2 border-b border-[#e5ebe7]">
         <div className="flex items-center gap-2 text-slate-500 text-xs">
@@ -253,10 +254,10 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
       )}
 
       {/* Hero Strip */}
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5 bg-white p-6 sm:p-7 rounded-3xl border border-[#d2e5d7] shadow-xs">
-        <div className="space-y-2 max-w-3xl">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#113e2e] tracking-tight">
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 bg-white p-4 sm:p-5 rounded-3xl border border-[#d2e5d7] shadow-xs">
+        <div className="space-y-1.5 max-w-3xl">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#113e2e] tracking-tight">
               {t('calendar.title')}
             </h1>
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold border border-amber-200">
@@ -313,7 +314,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
       </div>
 
       {/* Active Parcels & Phenology Cards */}
-      <section className="space-y-4">
+      <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-serif text-lg font-bold text-[#113e2e]">
             {isAuthenticated && user
@@ -321,13 +322,23 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
               : 'Regional Crop Phenology Benchmarks'}
           </h2>
           {isAuthenticated && user ? (
-            <span className="text-xs font-semibold text-slate-500">
-              {user.registeredParcelsCount > 0
-                ? `3 of ${user.registeredParcelsCount} Fields Active`
-                : user.primaryCrop
-                  ? `Primary Crop: ${user.primaryCrop}`
-                  : 'Crop Calendar Preview'}
-            </span>
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs font-semibold text-slate-500">
+                {user.registeredParcelsCount > 0
+                  ? `3 of ${user.registeredParcelsCount} Fields Active`
+                  : user.primaryCrop
+                    ? `Primary Crop: ${user.primaryCrop}`
+                    : 'Crop Calendar Preview'}
+              </span>
+              <button
+                type="button"
+                onClick={() => dispatch(setAddFarmModalOpen(true))}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-white hover:bg-[#edf5ee] text-xs font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#175638]" />
+                <span>Add Farm</span>
+              </button>
+            </div>
           ) : (
             <button
               type="button"
@@ -340,7 +351,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Field 1 */}
           <div className="bg-white rounded-3xl p-5 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition">
             <div className="space-y-3">
@@ -506,8 +517,8 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
       </section>
 
       {/* Weekly Agronomic Schedule */}
-      <section className="bg-white rounded-3xl border border-[#d2e5d7] p-6 lg:p-7 shadow-xs space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#edf5eb]">
+      <section className="bg-white rounded-3xl border border-[#d2e5d7] p-4 sm:p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#edf5eb]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-[#edf7ec] text-[#113e2e] flex items-center justify-center font-bold">
               <CalendarIcon className="w-5 h-5 text-emerald-800" />
@@ -677,11 +688,11 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
       </section>
 
       {/* 2 Side-by-Side: 5-Day Weather Forecast & Dost Agronomist Recommendation */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <CalendarWeatherWidget />
 
         {/* Dost Agronomist Advisory */}
-        <div className="lg:col-span-6 bg-[#113e2e] text-white p-6 rounded-3xl shadow-xs flex flex-col justify-between gap-4 relative overflow-hidden">
+        <div className="lg:col-span-6 bg-[#113e2e] text-white p-4 sm:p-5 rounded-3xl shadow-xs flex flex-col justify-between gap-3.5 relative overflow-hidden">
           <div className="space-y-3 relative z-10">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">

@@ -8,6 +8,7 @@ import {
   CHAT_HISTORY_API_PATH,
   CHAT_HISTORY_DETAIL_PATH,
   DEFAULT_API_HEADERS,
+  apiFetch,
   getAiApiBaseUrl,
 } from '../../../shared/config/api';
 
@@ -127,12 +128,16 @@ export async function sendAiChatMessageApi(
 
   let res: Response;
   try {
-    res = await fetch(requestUrl, {
-      method: 'POST',
-      headers: DEFAULT_API_HEADERS,
-      body: JSON.stringify(payload),
-      signal,
-    });
+    res = await apiFetch(
+      requestUrl,
+      {
+        method: 'POST',
+        headers: DEFAULT_API_HEADERS,
+        body: JSON.stringify(payload),
+        signal,
+      },
+      'ai'
+    );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
@@ -175,13 +180,17 @@ export async function fetchChatHistoryListApi(
 
   let res: Response;
   try {
-    res = await fetch(requestUrl, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
+    res = await apiFetch(
+      requestUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+        signal,
       },
-      signal,
-    });
+      'ai'
+    );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
@@ -235,13 +244,17 @@ export async function fetchChatHistoryDetailsApi(
 
   let res: Response;
   try {
-    res = await fetch(requestUrl, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
+    res = await apiFetch(
+      requestUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+        signal,
       },
-      signal,
-    });
+      'ai'
+    );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;

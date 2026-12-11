@@ -23,7 +23,6 @@ import {
   Activity,
   CloudSun,
   MessageSquare,
-  Sparkles,
   UserCog,
 } from 'lucide-react';
 
@@ -102,14 +101,6 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
       };
     });
 
-    items.unshift({
-      id: 'home',
-      label: t('nav.platformOverview'),
-      icon: <Sparkles className="w-[18px] h-[18px] text-[#e5b54f]" />,
-      badge: undefined,
-      isActive: activeTab === 'home',
-    });
-
     return items;
   }, [activeTab, current, isSevereWeather, t, unreadCount]);
 
@@ -130,17 +121,17 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
 
       <aside
         aria-label="Sidebar navigation"
-        className={`fixed lg:sticky top-16 left-0 bottom-0 z-40 w-64 lg:w-64 bg-[#f3f6f1] border-r border-[#e1e8de] lg:border-none px-4 py-6 flex flex-col justify-between overflow-y-auto transition-transform duration-300 lg:translate-x-0 ${
+        className={`fixed lg:sticky top-14 left-0 bottom-0 z-40 w-60 lg:w-56 xl:w-60 bg-[#f3f6f1] border-r border-[#e1e8de] lg:border-none px-2.5 py-3.5 flex flex-col justify-between overflow-y-auto transition-transform duration-300 lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* Workspace Section */}
           <div>
-            <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase px-3 block mb-2">
+            <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase px-2.5 block mb-1.5">
               {t('nav.workspace')}
             </span>
-            <nav key={isAuthenticated ? 'auth' : 'guest'} className="space-y-1">
+            <nav key={isAuthenticated ? 'auth' : 'guest'} className="space-y-0.5">
               {navItems.map((item) => {
                 const isAlert = Boolean(
                   item.badge &&
@@ -152,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                   <button
                     key={item.id}
                     onClick={() => handleNavClick(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all text-left cursor-pointer ${
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-semibold transition-all text-left cursor-pointer ${
                       item.isActive
                         ? 'bg-[#175638] text-white shadow-sm'
                         : 'text-slate-600 hover:text-[#113e2e] hover:bg-white'
@@ -187,12 +178,12 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
           </div>
 
           {/* AI Assistant Promo Box */}
-          <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/70 border border-[#bcd3c3] rounded-2xl p-4 text-xs text-slate-700 shadow-xs relative overflow-hidden">
-            <div className="flex items-center gap-2 mb-1.5 text-[#113e2e] font-bold">
+          <div className="bg-gradient-to-br from-emerald-50 to-emerald-100/70 border border-[#bcd3c3] rounded-2xl p-3.5 text-xs text-slate-700 shadow-xs relative overflow-hidden">
+            <div className="flex items-center gap-2 mb-1 text-[#113e2e] font-bold">
               <span className="material-symbols-outlined notranslate text-[#1f6e4d] text-lg" translate="no">psychology</span>
               <span>{t('nav.needAdvice')}</span>
             </div>
-            <p className="text-[11px] text-slate-600 leading-relaxed mb-3">
+            <p className="text-[11px] text-slate-600 leading-relaxed mb-2.5">
               {t('nav.askDostAiSub')}
             </p>
             <button
