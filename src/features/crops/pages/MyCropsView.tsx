@@ -9,17 +9,22 @@ import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import { setAddFarmModalOpen } from '../../../app/store/uiSlice';
 import {
+  computeFarmCropAllocation,
   computeFarmHoldingSync,
   decodeJwtPayload,
   fetchCropList,
+  fetchFarmingDetails,
+  fetchFarms,
   formatHoldingNumericString,
   getExistingFarmerCrops,
   openAuthModal,
   resolveNumericUserId,
   resolvePrimaryCropId,
+  roundHoldingAcres,
   selectAuthToken,
   selectAuthUser,
   selectCropOptionsUi,
+  selectFarmsUi,
   selectIsAuthenticated,
   selectProfileUi,
 } from '../../auth';
@@ -52,7 +57,9 @@ import {
   CheckCircle2,
   Layers,
   LogIn,
+  MapPin,
   Plus,
+  RefreshCw,
   Sparkles,
   Sprout,
   TrendingUp,
@@ -80,6 +87,15 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
   const { profileLoaded, profileError } = useAppSelector(selectProfileUi);
   const { crops: cropOptions, cropsLoaded, cropsLoading, cropsError } =
     useAppSelector(selectCropOptionsUi);
+  const {
+    farms,
+    farmsLoaded,
+    farmsLoading,
+    farmsError,
+    farmingDetailsLoaded,
+    farmingDetailsLoading,
+    farmingDetailsError,
+  } = useAppSelector(selectFarmsUi);
   const { location, current, forecast } = useAppSelector(selectWeatherUi);
   const { advisory, advisoryLoading, advisoryCropStage } = useAppSelector(selectWeatherAdvisoryUi);
   const { warnings: imdWarnings } = useAppSelector(selectWeatherImdUi);
@@ -110,6 +126,29 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
     }
   }, [dispatch, cropsLoaded, cropsLoading, cropsError]);
 
+  useEffect(() => {
+    if (isAuthenticated && !farmsLoaded && !farmsLoading && !farmsError) {
+      dispatch(fetchFarms());
+    }
+  }, [dispatch, isAuthenticated, farmsLoaded, farmsLoading, farmsError]);
+
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      !farmingDetailsLoaded &&
+      !farmingDetailsLoading &&
+      !farmingDetailsError
+    ) {
+      dispatch(fetchFarmingDetails());
+    }
+  }, [
+    dispatch,
+    isAuthenticated,
+    farmingDetailsLoaded,
+    farmingDetailsLoading,
+    farmingDetailsError,
+  ]);
+
   const decodedJwt = useMemo(() => (token ? decodeJwtPayload(token) : null), [token]);
   const resolvedAuthUserId = useMemo(() => {
     const raw = resolveNumericUserId(user, decodedJwt);
@@ -121,6 +160,34 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
     () => (isAuthenticated && Array.isArray(user?.farmingDetails) ? user.farmingDetails : []),
     [isAuthenticated, user?.farmingDetails]
   );
+
+  const farmById = useMemo(() => new Map(farms.map((f) => [f.farm_id, f])), [farms]);
+
+  const farmAllocations = useMemo(
+    () => farms.map((farm) => computeFarmCropAllocation(farm, farmingPlots)),
+    [farmingPlots, farms]
+  );
+
+  const totalFarmsCapacity = useMemo(
+    () =>
+      roundHoldingAcres(
+        farmAllocations.reduce((sum, alloc) => sum + alloc.farmCapacity, 0)
+      ),
+    [farmAllocations]
+  );
+
+  const [selectedFarmFilterId, setSelectedFarmFilterId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (selectedFarmFilterId !== null && !farms.some((f) => f.farm_id === selectedFarmFilterId)) {
+      setSelectedFarmFilterId(null);
+    }
+  }, [farms, selectedFarmFilterId]);
+
+  const filteredFarmingPlots = useMemo(() => {
+    if (selectedFarmFilterId === null) return farmingPlots;
+    return farmingPlots.filter((p) => p.farm_id === selectedFarmFilterId);
+  }, [farmingPlots, selectedFarmFilterId]);
 
   // Strictly build crop list from the authenticated user's own registered crops & farms
   const selectableCrops = useMemo(
@@ -150,23 +217,32 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
   const [selectedCropId, setSelectedCropId] = useState<number>(() => resolvedPrimaryCropId);
 
   useEffect(() => {
-    if (farmingPlots.length === 0) {
-      setSelectedPlotId(null);
+    if (filteredFarmingPlots.length === 0) {
+      if (farmingPlots.length === 0) {
+        setSelectedPlotId(null);
+      }
       return;
     }
-    if (!selectedPlotId || !farmingPlots.some((p) => p.id === selectedPlotId)) {
+    if (!selectedPlotId || !filteredFarmingPlots.some((p) => p.id === selectedPlotId)) {
       const preferred =
         (user?.farmingDetailsId &&
-          farmingPlots.find((p) => p.id === user.farmingDetailsId)) ||
-        farmingPlots[0];
+          filteredFarmingPlots.find((p) => p.id === user.farmingDetailsId)) ||
+        filteredFarmingPlots[0];
       setSelectedPlotId(preferred.id);
+      if (preferred.crop_id > 0) {
+        setSelectedCropId(preferred.crop_id);
+      }
     }
-  }, [farmingPlots, selectedPlotId, user?.farmingDetailsId]);
+  }, [farmingPlots.length, filteredFarmingPlots, selectedPlotId, user?.farmingDetailsId]);
 
   const activeFarmPlot = useMemo(
     () =>
-      farmingPlots.find((p) => p.id === selectedPlotId) ?? farmingPlots[0] ?? null,
-    [farmingPlots, selectedPlotId]
+      filteredFarmingPlots.find((p) => p.id === selectedPlotId) ??
+      farmingPlots.find((p) => p.id === selectedPlotId) ??
+      filteredFarmingPlots[0] ??
+      farmingPlots[0] ??
+      null,
+    [farmingPlots, filteredFarmingPlots, selectedPlotId]
   );
 
   useEffect(() => {
@@ -437,7 +513,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5 text-[#e5b54f]" />
-              <span>Add Farm</span>
+              <span>Add Crop</span>
             </button>
           ) : (
             <button
@@ -452,93 +528,230 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
         </div>
       </div>
 
-      {/* Compact Multi-Farm Switcher from Profile */}
-      {isAuthenticated && farmingPlots.length > 0 && (
-        <section className="rounded-2xl bg-white border border-[#d2e5d7] px-3.5 py-2.5 shadow-xs space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Layers className="w-3.5 h-3.5 text-[#175638] shrink-0" />
-              <h2 className="text-xs sm:text-sm font-bold text-[#113e2e] truncate">
-                My Registered Farms ({farmingPlots.length})
-              </h2>
+      {/* My Farms & Cultivated Crops Switcher (GET /api/crop/farmList + GET /api/crop/farmingDetails) */}
+      {isAuthenticated && (
+        <section className="rounded-2xl bg-white border border-[#d2e5d7] px-3.5 py-3 shadow-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Layers className="w-3.5 h-3.5 text-[#175638] shrink-0" />
+                <h2 className="text-xs sm:text-sm font-bold text-[#113e2e] truncate">
+                  My Cultivated Crops ({farmingPlots.length})
+                </h2>
+              </div>
+              {(farms.length > 0 || holdingSync.cropsAllocatedHolding > 0) && (
+                <span className="text-[11px] font-semibold text-[#175638] bg-[#eef7f0] border border-[#cde1d2] px-2 py-0.5 rounded-md tabular-nums">
+                  {formatHoldingNumericString(holdingSync.cropsAllocatedHolding) || '0'}
+                  {totalFarmsCapacity > 0
+                    ? ` / ${formatHoldingNumericString(totalFarmsCapacity)} ac cultivated`
+                    : ' ac cultivated'}
+                  {farms.length > 0
+                    ? ` · ${farms.length} ${farms.length === 1 ? 'farm' : 'farms'}`
+                    : ''}
+                </span>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => dispatch(setAddFarmModalOpen(true))}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-[#f8faf7] hover:bg-[#edf5ee] text-[11px] font-semibold text-[#113e2e] transition cursor-pointer shrink-0 whitespace-nowrap"
-            >
-              <Plus className="w-3 h-3 text-[#175638]" />
-              <span>Add Farm</span>
-            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  dispatch(fetchFarms({ force: true }));
+                  dispatch(fetchFarmingDetails({ force: true }));
+                }}
+                disabled={farmsLoading || farmingDetailsLoading}
+                aria-label="Sync farms and crops"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-white hover:bg-[#f0f7f2] disabled:opacity-60 text-[11px] font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 text-[#175638] ${
+                    farmsLoading || farmingDetailsLoading ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>Sync</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => dispatch(setAddFarmModalOpen(true))}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-[#f8faf7] hover:bg-[#edf5ee] text-[11px] font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3 h-3 text-[#175638]" />
+                <span>Add Crop</span>
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
-            {farmingPlots.map((plot, idx) => {
-              const isSelected = activeFarmPlot?.id === plot.id;
-              const plotCropName =
-                plot.crop_name ||
-                cropOptions.find((c) => c.id === plot.crop_id)?.label ||
-                `Crop #${plot.crop_id}`;
-              const plotHolding = formatFarmHoldingAcres(plot.farm_holding);
-              const metaLine =
-                [plot.crop_variety, plot.farming_type, plot.soil_type, plot.irrigation_method]
+          {/* Per-Farm Capacity Filter Bar */}
+          {farms.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setSelectedFarmFilterId(null)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer tabular-nums ${
+                  selectedFarmFilterId === null
+                    ? 'bg-[#113e2e] text-white border-[#113e2e]'
+                    : 'bg-[#f8faf7] hover:bg-white text-slate-700 border-[#dce8df]'
+                }`}
+              >
+                All Farms ({farmingPlots.length})
+              </button>
+
+              {farmAllocations.map((alloc) => {
+                const isSelected = selectedFarmFilterId === alloc.farmId;
+                const usedStr = formatHoldingNumericString(alloc.cultivatedAcres) || '0';
+                const capStr = formatHoldingNumericString(alloc.farmCapacity) || '0';
+                const remStr = formatHoldingNumericString(alloc.remainingAcres) || '0';
+                return (
+                  <button
+                    key={`mycrops-farm-filter-${alloc.farmId}`}
+                    type="button"
+                    onClick={() =>
+                      setSelectedFarmFilterId((prev) =>
+                        prev === alloc.farmId ? null : alloc.farmId
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer tabular-nums ${
+                      isSelected
+                        ? 'bg-[#113e2e] text-white border-[#113e2e]'
+                        : 'bg-[#f8faf7] hover:bg-white text-slate-700 border-[#dce8df]'
+                    }`}
+                  >
+                    {alloc.farmName} ·{' '}
+                    {alloc.farmCapacity > 0
+                      ? `${usedStr}/${capStr} ac (${alloc.remainingAcres > 0 ? `${remStr} free` : 'Full'})`
+                      : `${alloc.cropCount} crops`}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {farmingDetailsLoading && farmingPlots.length === 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 animate-pulse">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="h-16 rounded-xl bg-slate-100" />
+              ))}
+            </div>
+          ) : filteredFarmingPlots.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
+              {filteredFarmingPlots.map((plot, idx) => {
+                const isSelected = activeFarmPlot?.id === plot.id;
+                const plotCropName =
+                  plot.crop_name ||
+                  cropOptions.find((c) => c.id === plot.crop_id)?.label ||
+                  `Crop #${plot.crop_id}`;
+                const plotFarmName =
+                  plot.farm_name ||
+                  (plot.farm_id ? farmById.get(plot.farm_id)?.farm_name : undefined) ||
+                  (plot.farm_id ? `Farm #${plot.farm_id}` : '');
+                const plotHolding = formatFarmHoldingAcres(plot.farm_holding);
+                const metaLine = [
+                  plot.crop_variety,
+                  plot.farming_type,
+                  plot.soil_type,
+                  plot.irrigation_method,
+                  plot.sowing_method,
+                  plot.water_source,
+                ]
                   .filter(Boolean)
-                  .slice(0, 2)
-                  .join(' · ') ||
-                (plot.cultivation_start_date || plot.expected_harvest_date
-                  ? `${
-                      plot.cultivation_start_date
-                        ? formatMandiMarketDate(plot.cultivation_start_date)
-                        : '—'
-                    } → ${
-                      plot.expected_harvest_date
-                        ? formatMandiMarketDate(plot.expected_harvest_date)
-                        : '—'
-                    }`
-                  : '');
-              return (
-                <button
-                  key={`mycrops-plot-${plot.id}`}
-                  type="button"
-                  onClick={() => handleSelectFarmPlot(plot)}
-                  className={`text-left px-2.5 py-1.5 rounded-xl border transition cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#f1f8f3] border-[#175638] shadow-xs'
-                      : 'bg-[#f8faf7] hover:bg-white border-[#e2ece3]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-xs font-bold text-[#14382d] truncate">
-                      {plotCropName}
-                    </span>
-                    <span className="text-[10px] font-semibold text-[#175638] shrink-0 tabular-nums">
-                      {plotHolding || `#${idx + 1}`}
-                    </span>
-                  </div>
-                  {metaLine ? (
-                    <div className="text-[10px] text-slate-500 truncate mt-0.5 tabular-nums">
-                      {metaLine}
+                  .slice(0, 3)
+                  .join(' · ');
+                const plotDates =
+                  plot.cultivation_start_date || plot.expected_harvest_date
+                    ? `${
+                        plot.cultivation_start_date
+                          ? formatMandiMarketDate(plot.cultivation_start_date)
+                          : '—'
+                      } → ${
+                        plot.expected_harvest_date
+                          ? formatMandiMarketDate(plot.expected_harvest_date)
+                          : '—'
+                      }`
+                    : '';
+                const plotLocation =
+                  [plot.village_name, plot.district_name, plot.state_name]
+                    .filter(Boolean)
+                    .join(', ') || (plot.pincode ? `Pincode ${plot.pincode}` : '');
+                return (
+                  <button
+                    key={`mycrops-plot-${plot.id}`}
+                    type="button"
+                    onClick={() => handleSelectFarmPlot(plot)}
+                    className={`text-left px-3 py-2 rounded-xl border transition cursor-pointer space-y-1 ${
+                      isSelected
+                        ? 'bg-[#f1f8f3] border-[#175638] shadow-xs'
+                        : 'bg-[#f8faf7] hover:bg-white border-[#e2ece3]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-bold text-[#14382d] truncate">
+                        {plotCropName}
+                      </span>
+                      <span className="text-[11px] font-bold text-[#175638] shrink-0 tabular-nums">
+                        {plotHolding || `#${idx + 1}`}
+                      </span>
                     </div>
-                  ) : (
-                    (plot.cultivation_start_date || plot.expected_harvest_date) && (
-                      <div className="flex items-center gap-1 text-[10px] text-slate-500 truncate mt-0.5 tabular-nums">
-                        <Calendar className="w-2.5 h-2.5 text-[#175638] shrink-0" />
-                        <span>
-                          {plot.cultivation_start_date
-                            ? formatMandiMarketDate(plot.cultivation_start_date)
-                            : '—'}{' '}
-                          →{' '}
-                          {plot.expected_harvest_date
-                            ? formatMandiMarketDate(plot.expected_harvest_date)
-                            : '—'}
-                        </span>
+
+                    {plotFarmName && (
+                      <div className="text-[11px] font-semibold text-[#113e2e] truncate">
+                        {plotFarmName}
                       </div>
-                    )
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    )}
+
+                    {metaLine && (
+                      <div className="text-[10px] text-slate-500 truncate">{metaLine}</div>
+                    )}
+
+                    {plotDates && (
+                      <div className="flex items-center gap-1 text-[10px] text-slate-500 truncate tabular-nums">
+                        <Calendar className="w-2.5 h-2.5 text-[#175638] shrink-0" />
+                        <span>{plotDates}</span>
+                      </div>
+                    )}
+
+                    {plotLocation && (
+                      <div className="flex items-center gap-1 text-[10px] text-slate-500 truncate">
+                        <MapPin className="w-2.5 h-2.5 text-[#175638] shrink-0" />
+                        <span className="truncate">{plotLocation}</span>
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : farms.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#cde1d2] bg-[#f8faf7] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-slate-600">
+                No farms registered yet. Set your holding and add a farm in Profile first, then add cultivated crops here.
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                className="px-3 py-1.5 rounded-lg bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold cursor-pointer shrink-0"
+              >
+                Go to Profile
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-[#cde1d2] bg-[#f8faf7] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-slate-600">
+                No cultivated crops added
+                {selectedFarmFilterId !== null && farmById.get(selectedFarmFilterId)
+                  ? ` on ${farmById.get(selectedFarmFilterId)!.farm_name}`
+                  : ''}{' '}
+                yet.
+              </span>
+              <button
+                type="button"
+                onClick={() => dispatch(setAddFarmModalOpen(true))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold cursor-pointer shrink-0"
+              >
+                <Plus className="w-3 h-3 text-[#e5b54f]" />
+                <span>Add Crop</span>
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -614,7 +827,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
               <div className="p-3.5 rounded-xl bg-[#f8faf7] border border-[#e5ebe7] flex items-center justify-between gap-3">
                 <div className="text-xs text-slate-600">
                   {isAuthenticated
-                    ? 'Add a farm to view crop-specific advisories and mandi prices.'
+                    ? 'Add a crop to view crop-specific advisories and mandi prices.'
                     : 'Sign in to view your registered crops.'}
                 </div>
                 <button
@@ -626,7 +839,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
                   }
                   className="px-3 py-1.5 rounded-lg bg-[#113e2e] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {isAuthenticated ? 'Add Farm' : t('auth.signIn')}
+                  {isAuthenticated ? 'Add Crop' : t('auth.signIn')}
                 </button>
               </div>
             )}

@@ -336,7 +336,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-white hover:bg-[#edf5ee] text-xs font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5 text-[#175638]" />
-                <span>Add Farm</span>
+                <span>Add Crop</span>
               </button>
             </div>
           ) : (

@@ -6,17 +6,13 @@
 import {
   CountryOption,
   FarmingDetailRecord,
+  FarmRecord,
   RegisterRequestPayload,
   UserProfile,
 } from '../../../shared/types';
 import { PUBLIC_PLATFORM_ASSETS } from '../../../shared/data/mockData';
 import { API_BASE_URL, BACKEND_ORIGIN, DEFAULT_API_HEADERS } from '../../../shared/config/api';
 import { JwtPayload } from '../utils/jwt';
-import {
-  formatHoldingNumericString,
-  parseHoldingAcres,
-  roundHoldingAcres,
-} from '../utils/farmingSync';
 
 export const AUTH_API_BASE_URL = API_BASE_URL;
 
@@ -25,7 +21,10 @@ export const AUTH_ENDPOINTS = {
   SEND_OTP: '/api/auth/send-otp',
   VERIFY_OTP: '/api/auth/verify-otp',
   CROP_LIST: '/api/crop/cropList',
-  FARMING_DETAILS: '/api/auth/farmingDetails',
+  FARM_LIST: '/api/crop/farmList',
+  ADD_FARM: '/api/crop/addFarm',
+  FARMING_DETAILS: '/api/crop/farmingDetails',
+  ADD_FARMING_CROP_DETAILS: '/api/crop/addFarmingCropDetails',
   GET_PROFILE: (userId: string | number) =>
     `/api/auth/profile/${encodeURIComponent(String(userId))}`,
   UPDATE_PROFILE: (userId: string | number) =>
@@ -311,12 +310,20 @@ export function mapApiUserToProfile(
     findCountryByName(apiObj.country || registerFallback?.country) ||
     findCountryByDialCode(rawMobile);
 
-  const village = apiObj.village || registerFallback?.village || '';
-  const district = apiObj.district || registerFallback?.district || '';
-  const state = apiObj.state || registerFallback?.state || '';
-  const country = apiObj.country || registerFallback?.country || detectedCountry.name || 'India';
-  const pincode = apiObj.pincode || registerFallback?.pincode || '';
-  const email = apiObj.email || registerFallback?.email || '';
+  const village = typeof apiObj.village === 'string' ? apiObj.village : registerFallback?.village || '';
+  const district = typeof apiObj.district === 'string' ? apiObj.district : registerFallback?.district || '';
+  const state = typeof apiObj.state === 'string' ? apiObj.state : registerFallback?.state || '';
+  const rawCountryStr =
+    typeof apiObj.country === 'string' && apiObj.country.trim()
+      ? apiObj.country.trim()
+      : typeof apiObj.country_id === 'string' &&
+          apiObj.country_id.trim() &&
+          !/^\d+$/.test(apiObj.country_id.trim())
+        ? apiObj.country_id.trim()
+        : '';
+  const country = rawCountryStr || registerFallback?.country || detectedCountry.name || 'India';
+  const pincode = apiObj.pincode ? String(apiObj.pincode) : registerFallback?.pincode || '';
+  const email = typeof apiObj.email === 'string' ? apiObj.email : registerFallback?.email || '';
   const cropId =
     parseOptionalCropId(apiObj.crop_id) ?? parseOptionalCropId(registerFallback?.crop_id);
   const stateId = parseOptionalCropId(apiObj.state_id ?? apiObj.stateId);
@@ -420,7 +427,10 @@ export function mapApiUserToProfile(
   const resolvedPrimaryCrop =
     primaryCrop ?? (primaryFarming?.crop_name || undefined);
 
-  const countryId = parseOptionalCropId(apiObj.country_id ?? apiObj.countryId) ?? resolveCountryId(country);
+  const countryId =
+    parseOptionalCropId(apiObj.country_id ?? apiObj.countryId) ??
+    parseOptionalCropId(apiObj.country) ??
+    resolveCountryId(country);
   const cropVariety = parseOptStr(apiObj.crop_variety ?? primaryFarming?.crop_variety);
   const cultivationStartDate = parseIsoDateOnly(
     apiObj.cultivation_start_date ?? primaryFarming?.cultivation_start_date
@@ -448,22 +458,12 @@ export function mapApiUserToProfile(
     apiObj.farmHolding ??
     apiObj.holding ??
     registerFallback?.farm_holding;
-  const serverHoldingNum = parseHoldingAcres(rawServerHolding);
-  const cropsSumHolding = farmingDetails.reduce(
-    (sum, item) => roundHoldingAcres(sum + parseHoldingAcres(item.farm_holding)),
-    0
-  );
-  let farmHolding =
+  const farmHolding =
     rawServerHolding !== undefined &&
     rawServerHolding !== null &&
     String(rawServerHolding).trim() !== ''
       ? String(rawServerHolding).trim()
       : '';
-  if (cropsSumHolding > 0 && (serverHoldingNum <= 0 || cropsSumHolding > serverHoldingNum)) {
-    farmHolding = formatHoldingNumericString(cropsSumHolding);
-  } else if (!farmHolding && primaryFarming?.farm_holding) {
-    farmHolding = primaryFarming.farm_holding;
-  }
 
   return {
     id: `farmer-${rawIdStr}`,
@@ -539,9 +539,44 @@ export function normalizeFarmingDetailRecord(raw: any): FarmingDetailRecord | nu
   };
   const toText = (val: unknown): string =>
     val !== null && val !== undefined ? String(val).trim() : '';
+  const parseOptionalPositiveInt = (val: unknown): number | undefined => {
+    if (val === null || val === undefined || val === '') return undefined;
+    const num = Number(val);
+    return Number.isFinite(num) && num > 0 ? Math.trunc(num) : undefined;
+  };
+
+  const farmId = parseOptionalPositiveInt(raw.farm_id ?? raw.farmId);
+  const farmName = toText(raw.farm_name ?? raw.farmName);
+  const stateObj = raw.state && typeof raw.state === 'object' ? raw.state : null;
+  const districtObj = raw.district && typeof raw.district === 'object' ? raw.district : null;
+  const villageObj = raw.village && typeof raw.village === 'object' ? raw.village : null;
+
+  const stateId = parseOptionalPositiveInt(raw.state_id ?? raw.stateId ?? stateObj?.id);
+  const stateName = toText(
+    raw.state_name ?? raw.stateName ?? (typeof raw.state === 'string' ? raw.state : stateObj?.name)
+  );
+  const districtId = parseOptionalPositiveInt(
+    raw.district_id ?? raw.districtId ?? districtObj?.id
+  );
+  const districtName = toText(
+    raw.district_name ??
+      raw.districtName ??
+      (typeof raw.district === 'string' ? raw.district : districtObj?.name)
+  );
+  const villageId = parseOptionalPositiveInt(
+    raw.village_id ?? raw.villageId ?? villageObj?.id
+  );
+  const villageName = toText(
+    raw.village_name ??
+      raw.villageName ??
+      (typeof raw.village === 'string' ? raw.village : villageObj?.name)
+  );
+  const pincode = toText(raw.pincode ?? raw.pin_code ?? raw.postal_code);
 
   return {
     id: Math.trunc(idNum),
+    ...(farmId ? { farm_id: farmId } : {}),
+    ...(farmName ? { farm_name: farmName } : {}),
     crop_id: Math.trunc(cropIdNum),
     crop_name: toText(raw.crop_name ?? raw.farming_crop),
     farm_holding: toText(raw.farm_holding),
@@ -553,6 +588,13 @@ export function normalizeFarmingDetailRecord(raw: any): FarmingDetailRecord | nu
     soil_type: toText(raw.soil_type),
     sowing_method: toText(raw.sowing_method),
     water_source: toText(raw.water_source),
+    ...(stateId ? { state_id: stateId } : {}),
+    ...(stateName ? { state_name: stateName } : {}),
+    ...(districtId ? { district_id: districtId } : {}),
+    ...(districtName ? { district_name: districtName } : {}),
+    ...(villageId ? { village_id: villageId } : {}),
+    ...(villageName ? { village_name: villageName } : {}),
+    ...(pincode ? { pincode } : {}),
   };
 }
 
@@ -564,6 +606,58 @@ export function normalizeFarmingDetailsList(rawList: unknown): FarmingDetailReco
     const normalized = normalizeFarmingDetailRecord(raw);
     if (!normalized || seenIds.has(normalized.id)) continue;
     seenIds.add(normalized.id);
+    items.push(normalized);
+  }
+  return items;
+}
+
+export function normalizeFarmRecord(raw: any): FarmRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const farmIdNum = Number(raw.farm_id ?? raw.id ?? raw.farmId);
+  const farmName = typeof raw.farm_name === 'string'
+    ? raw.farm_name.trim()
+    : typeof raw.farmName === 'string'
+      ? raw.farmName.trim()
+      : '';
+  if (!Number.isFinite(farmIdNum) || farmIdNum <= 0 || !farmName) {
+    return null;
+  }
+
+  const rawHolding = raw.farm_holding ?? raw.farmHolding;
+  const holdingStr =
+    rawHolding !== null && rawHolding !== undefined && String(rawHolding).trim() !== ''
+      ? String(rawHolding).trim()
+      : null;
+
+  const unit =
+    typeof raw.farm_holding_unit === 'string' && raw.farm_holding_unit.trim()
+      ? raw.farm_holding_unit.trim()
+      : 'Acre';
+
+  return {
+    farm_id: Math.trunc(farmIdNum),
+    ...(Number.isFinite(Number(raw.user_id)) && Number(raw.user_id) > 0
+      ? { user_id: Math.trunc(Number(raw.user_id)) }
+      : {}),
+    farm_name: farmName,
+    farm_holding: holdingStr,
+    farm_holding_unit: unit,
+    ...(Number.isFinite(Number(raw.farm_status))
+      ? { farm_status: Number(raw.farm_status) }
+      : {}),
+    ...(typeof raw.created_at === 'string' ? { created_at: raw.created_at } : {}),
+    ...(typeof raw.updated_at === 'string' ? { updated_at: raw.updated_at } : {}),
+  };
+}
+
+export function normalizeFarmsList(rawList: unknown): FarmRecord[] {
+  if (!Array.isArray(rawList)) return [];
+  const seenIds = new Set<number>();
+  const items: FarmRecord[] = [];
+  for (const raw of rawList) {
+    const normalized = normalizeFarmRecord(raw);
+    if (!normalized || seenIds.has(normalized.farm_id)) continue;
+    seenIds.add(normalized.farm_id);
     items.push(normalized);
   }
   return items;

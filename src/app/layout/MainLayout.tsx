@@ -26,9 +26,12 @@ import {
   AddFarmModal,
   AuthModal,
   fetchCropList,
+  fetchFarmingDetails,
+  fetchFarms,
   fetchUserProfile,
   openAuthModal,
   selectCropOptionsUi,
+  selectFarmsUi,
   selectIsAuthenticated,
   selectProfileUi,
 } from '../../features/auth';
@@ -135,6 +138,14 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const { profileLoaded, profileLoading, profileError } = useAppSelector(selectProfileUi);
   const { cropsLoaded, cropsLoading, cropsError } = useAppSelector(selectCropOptionsUi);
+  const {
+    farmsLoaded,
+    farmsLoading,
+    farmsError,
+    farmingDetailsLoaded,
+    farmingDetailsLoading,
+    farmingDetailsError,
+  } = useAppSelector(selectFarmsUi);
   const activeTab = useAppSelector((state) => state.ui.activeTab);
   const mobileMenuOpen = useAppSelector((state) => state.ui.mobileMenuOpen);
 
@@ -149,6 +160,29 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
       dispatch(fetchUserProfile());
     }
   }, [dispatch, isAuthenticated, profileLoaded, profileLoading, profileError]);
+
+  useEffect(() => {
+    if (isAuthenticated && !farmsLoaded && !farmsLoading && !farmsError) {
+      dispatch(fetchFarms());
+    }
+  }, [dispatch, isAuthenticated, farmsLoaded, farmsLoading, farmsError]);
+
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      !farmingDetailsLoaded &&
+      !farmingDetailsLoading &&
+      !farmingDetailsError
+    ) {
+      dispatch(fetchFarmingDetails());
+    }
+  }, [
+    dispatch,
+    isAuthenticated,
+    farmingDetailsLoaded,
+    farmingDetailsLoading,
+    farmingDetailsError,
+  ]);
 
   const handleSetActiveTab = useCallback(
     (tab: ActiveTab) => {

@@ -1361,7 +1361,7 @@ export const OverviewView: React.FC<OverviewViewProps> = memo(({
                 className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5 text-[#e5b54f]" />
-                <span>Add Farm</span>
+                <span>Add Crop</span>
               </button>
             ) : (
               <button

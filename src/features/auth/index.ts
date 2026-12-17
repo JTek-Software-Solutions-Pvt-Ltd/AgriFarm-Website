@@ -8,10 +8,13 @@ export { AuthModal } from './components/AuthModal';
 export { ProfileView } from './pages/ProfileView';
 export {
   default as authReducer,
+  addFarm,
   addFarmingDetail,
   clearAuthMessages,
   closeAuthModal,
   fetchCropList,
+  fetchFarmingDetails,
+  fetchFarms,
   fetchUserProfile,
   logout,
   openAuthModal,
@@ -21,6 +24,7 @@ export {
   selectAuthToken,
   selectAuthUser,
   selectCropOptionsUi,
+  selectFarmsUi,
   selectIsAuthenticated,
   selectProfileUi,
   sendOtp,

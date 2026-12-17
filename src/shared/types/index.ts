@@ -806,8 +806,27 @@ export interface ImdWeatherErrors {
   rainfall?: string;
 }
 
+export interface FarmRecord {
+  farm_id: number;
+  user_id?: number;
+  farm_name: string;
+  farm_holding: string | null;
+  farm_holding_unit: string;
+  farm_status?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AddFarmPayload {
+  farm_name: string;
+  farm_holding: number;
+  farm_holding_unit?: string;
+}
+
 export interface FarmingDetailRecord {
   id: number;
+  farm_id?: number;
+  farm_name?: string;
   crop_id: number;
   crop_name: string;
   farm_holding: string;
@@ -819,10 +838,22 @@ export interface FarmingDetailRecord {
   soil_type: string;
   sowing_method: string;
   water_source: string;
+  state_id?: number;
+  state_name?: string;
+  district_id?: number;
+  district_name?: string;
+  village_id?: number;
+  village_name?: string;
+  pincode?: string;
 }
 
 export interface AddFarmingDetailPayload {
+  farm_id: number;
   crop_id: number;
+  state_id?: number;
+  district_id?: number;
+  village_id?: number;
+  pincode?: string;
   crop_variety?: string;
   cultivation_start_date?: string;
   expected_harvest_date?: string;
@@ -832,6 +863,10 @@ export interface AddFarmingDetailPayload {
   sowing_method?: string;
   water_source?: string;
   farm_holding?: number;
+  farm_name?: string;
+  state_name?: string;
+  district_name?: string;
+  village_name?: string;
 }
 
 export interface CropRecommendRequest {

@@ -3,7 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CropOptionItem, FarmingDetailRecord, UserProfile } from '../../../shared/types';
+import {
+  CropOptionItem,
+  FarmingDetailRecord,
+  FarmRecord,
+  UserProfile,
+} from '../../../shared/types';
 
 export interface ExistingFarmerCrop {
   id: number;
@@ -34,6 +39,25 @@ export interface FarmHoldingSyncSummary {
   cropShares: CropHoldingShare[];
 }
 
+export interface FarmAllocationSummary {
+  profileTotalHolding: number;
+  allocatedFarmsHolding: number;
+  remainingForNewFarm: number;
+  farmsWithHoldingCount: number;
+  totalFarmsCount: number;
+  isOverAllocated: boolean;
+}
+
+export interface FarmCropAllocationSummary {
+  farmId: number;
+  farmName: string;
+  farmCapacity: number;
+  cultivatedAcres: number;
+  remainingAcres: number;
+  cropCount: number;
+  isOverAllocated: boolean;
+}
+
 export function roundHoldingAcres(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   return Math.round(value * 100) / 100;
@@ -57,7 +81,7 @@ export function formatHoldingNumericString(acres: number): string {
 
 /**
  * Builds the farmer's existing crops list incorporating `farmingDetails` and `user.cropId`.
- * Preserves registration order from `farmingDetails` first so the first farm crop is the natural primary fallback.
+ * Preserves registration order from `farmingDetails` first so the first crop is the natural primary fallback.
  */
 export function getExistingFarmerCrops(
   user: UserProfile | null | undefined,
@@ -141,7 +165,76 @@ export function resolvePrimaryCropId(
 }
 
 /**
- * Summarizes and reconciles the profile's Farm Holding (Acres) with all registered farm/crop plots.
+ * Computes Profile Total Holding vs allocated Farms from GET /api/crop/farmList.
+ */
+export function computeFarmAllocationSummary(
+  profileHoldingRaw?: string | number | null,
+  farms: FarmRecord[] = []
+): FarmAllocationSummary {
+  const profileTotalHolding = parseHoldingAcres(profileHoldingRaw);
+  let allocatedFarmsHolding = 0;
+  let farmsWithHoldingCount = 0;
+
+  for (const farm of farms) {
+    const acres = parseHoldingAcres(farm.farm_holding);
+    if (acres > 0) {
+      farmsWithHoldingCount += 1;
+      allocatedFarmsHolding = roundHoldingAcres(allocatedFarmsHolding + acres);
+    }
+  }
+
+  const remainingForNewFarm = roundHoldingAcres(
+    Math.max(0, profileTotalHolding - allocatedFarmsHolding)
+  );
+  const isOverAllocated =
+    profileTotalHolding > 0 && allocatedFarmsHolding > profileTotalHolding + 0.009;
+
+  return {
+    profileTotalHolding,
+    allocatedFarmsHolding,
+    remainingForNewFarm,
+    farmsWithHoldingCount,
+    totalFarmsCount: farms.length,
+    isOverAllocated,
+  };
+}
+
+/**
+ * Computes cultivated vs remaining available acres for a single Farm using farmingDetails entries.
+ */
+export function computeFarmCropAllocation(
+  farm: FarmRecord,
+  farmingDetails: FarmingDetailRecord[] = []
+): FarmCropAllocationSummary {
+  const farmCapacity = parseHoldingAcres(farm.farm_holding);
+  let cultivatedAcres = 0;
+  let cropCount = 0;
+
+  for (const item of farmingDetails) {
+    if (item.farm_id === farm.farm_id) {
+      cropCount += 1;
+      cultivatedAcres = roundHoldingAcres(
+        cultivatedAcres + parseHoldingAcres(item.farm_holding)
+      );
+    }
+  }
+
+  const remainingAcres = roundHoldingAcres(Math.max(0, farmCapacity - cultivatedAcres));
+  const isOverAllocated = farmCapacity > 0 && cultivatedAcres > farmCapacity + 0.009;
+
+  return {
+    farmId: farm.farm_id,
+    farmName: farm.farm_name,
+    farmCapacity,
+    cultivatedAcres,
+    remainingAcres,
+    cropCount,
+    isOverAllocated,
+  };
+}
+
+/**
+ * Summarizes Profile Total Holding vs all registered cultivated crop plots.
  */
 export function computeFarmHoldingSync(
   userHoldingRaw?: string | number | null,
@@ -182,9 +275,7 @@ export function computeFarmHoldingSync(
 
   const totalFarmsCount = farmingDetails.length;
   const effectiveTotalHolding =
-    profileHolding > 0
-      ? Math.max(profileHolding, cropsAllocatedHolding)
-      : cropsAllocatedHolding;
+    profileHolding > 0 ? profileHolding : cropsAllocatedHolding;
   const remainingUnallocated = roundHoldingAcres(
     Math.max(0, effectiveTotalHolding - cropsAllocatedHolding)
   );
@@ -194,7 +285,7 @@ export function computeFarmHoldingSync(
     totalFarmsCount > 0 &&
     cropsAllocatedHolding > 0 &&
     farmsWithHoldingCount === totalFarmsCount &&
-    Math.abs(profileHolding - cropsAllocatedHolding) < 0.01;
+    Math.abs(effectiveTotalHolding - cropsAllocatedHolding) < 0.01;
 
   return {
     profileHolding,
@@ -210,34 +301,13 @@ export function computeFarmHoldingSync(
 }
 
 /**
- * Determines the synchronized Profile Farm Holding string after adding a new farm record.
+ * Keeps Profile Farm Holding untouched when adding crop plots (crop area is bounded per farm).
  */
 export function resolveSyncedProfileHoldingAfterFarmAdd(options: {
   prevProfileHoldingRaw?: string | null;
   prevFarmingDetails: FarmingDetailRecord[];
   nextFarmingDetails: FarmingDetailRecord[];
 }): string {
-  const { prevProfileHoldingRaw, prevFarmingDetails, nextFarmingDetails } = options;
-  const prevProfileHolding = parseHoldingAcres(prevProfileHoldingRaw);
-  const prevSummary = computeFarmHoldingSync(prevProfileHoldingRaw, prevFarmingDetails);
-  const nextSummary = computeFarmHoldingSync(prevProfileHoldingRaw, nextFarmingDetails);
-
-  if (nextSummary.cropsAllocatedHolding <= 0) {
-    return prevProfileHoldingRaw ? String(prevProfileHoldingRaw).trim() : '';
-  }
-
-  const prevSum = prevSummary.cropsAllocatedHolding;
-  const nextSum = nextSummary.cropsAllocatedHolding;
-  const wasSyncedToPreviousSum =
-    prevSum > 0 && Math.abs(prevProfileHolding - prevSum) < 0.01;
-
-  if (
-    prevProfileHolding <= 0 ||
-    nextSum > prevProfileHolding ||
-    wasSyncedToPreviousSum
-  ) {
-    return formatHoldingNumericString(nextSum);
-  }
-
-  return formatHoldingNumericString(prevProfileHolding);
+  const { prevProfileHoldingRaw } = options;
+  return prevProfileHoldingRaw ? String(prevProfileHoldingRaw).trim() : '';
 }

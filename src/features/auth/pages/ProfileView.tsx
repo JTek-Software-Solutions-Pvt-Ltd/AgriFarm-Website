@@ -12,7 +12,6 @@ import {
   Lock,
   LogIn,
   MapPin,
-  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -20,8 +19,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveTab,
-  AddFarmingDetailPayload,
-  FarmingDetailRecord,
+  AddFarmPayload,
   LocationDistrictItem,
   LocationStateItem,
   LocationVillageItem,
@@ -31,12 +29,9 @@ import {
 import { useTranslation } from '../../../shared/i18n';
 import UserIcon from '../../../Assets/account.png';
 import {
-  addDaysToIsoDate,
-  getLocalTodayIso,
   sanitizeDigitsInput,
   sanitizeFarmHoldingInput,
   sanitizeMobileTelInput,
-  validateFromToDateRange,
 } from '../../../shared/utils/dateTime';
 import { detectCurrentAddress } from '../../../shared/services/geolocation';
 import {
@@ -46,31 +41,23 @@ import {
   matchLocationByName,
 } from '../../../shared/services/locationApi';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
+import { selectPreviousTab, setActiveTab } from '../../../app/store/uiSlice';
 import {
-  selectPreviousTab,
-  setActiveTab,
-  setAddFarmModalOpen,
-} from '../../../app/store/uiSlice';
-import {
-  addFarmingDetail,
+  addFarm,
   fetchCropList,
+  fetchFarmingDetails,
+  fetchFarms,
   fetchUserProfile,
   openAuthModal,
   saveUserProfile,
   selectAuthUser,
   selectCropOptionsUi,
+  selectFarmsUi,
   selectIsAuthenticated,
   selectProfileUi,
   syncProfileWithLocation,
 } from '../store/authSlice';
-import {
-  FARMING_TYPE_OPTIONS,
-  FarmingFormsSection,
-  IRRIGATION_METHOD_OPTIONS,
-  SOIL_TYPE_OPTIONS,
-  SOWING_METHOD_OPTIONS,
-  WATER_SOURCE_OPTIONS,
-} from '../components/FarmingFormsSection';
+import { ProfileFarmsSection } from '../components/ProfileFarmsSection';
 import {
   COUNTRY_OPTIONS,
   DEFAULT_COUNTRY_ISO,
@@ -81,10 +68,9 @@ import {
   resolveCountryId,
 } from '../services/authApi';
 import {
-  computeFarmHoldingSync,
+  computeFarmAllocationSummary,
   formatHoldingNumericString,
   getExistingFarmerCrops,
-  parseHoldingAcres,
   resolvePrimaryCropId,
 } from '../utils/farmingSync';
 import {
@@ -103,14 +89,6 @@ interface ProfileFormState {
   mobile: string;
   cropId: number;
   farmHolding: string;
-  cropVariety: string;
-  cultivationStartDate: string;
-  expectedHarvestDate: string;
-  farmingType: string;
-  irrigationMethod: string;
-  soilType: string;
-  sowingMethod: string;
-  waterSource: string;
   country: string;
   state: string;
   district: string;
@@ -121,34 +99,15 @@ interface ProfileFormState {
   longitude?: number;
 }
 
-
 function buildInitialFormState(user: UserProfile): ProfileFormState {
   const existingCrops = getExistingFarmerCrops(user);
   const resolvedCropId = resolvePrimaryCropId(user, existingCrops);
-  const matchingFarm =
-    resolvedCropId > 0
-      ? (user.farmingDetailsId
-          ? user.farmingDetails?.find(
-              (d) => d.id === user.farmingDetailsId && d.crop_id === resolvedCropId
-            )
-          : undefined) || user.farmingDetails?.find((d) => d.crop_id === resolvedCropId)
-      : undefined;
 
   return {
     name: user.name || '',
     mobile: user.phone || '',
     cropId: resolvedCropId,
     farmHolding: sanitizeFarmHoldingInput(user.holding || ''),
-    cropVariety: user.cropVariety || matchingFarm?.crop_variety || '',
-    cultivationStartDate:
-      user.cultivationStartDate || matchingFarm?.cultivation_start_date || '',
-    expectedHarvestDate:
-      user.expectedHarvestDate || matchingFarm?.expected_harvest_date || '',
-    farmingType: user.farmingType || matchingFarm?.farming_type || '',
-    irrigationMethod: user.irrigationMethod || matchingFarm?.irrigation_method || '',
-    soilType: user.soilType || matchingFarm?.soil_type || '',
-    sowingMethod: user.sowingMethod || matchingFarm?.sowing_method || '',
-    waterSource: user.waterSource || matchingFarm?.water_source || '',
     country: 'India',
     state: user.state || '',
     district: user.district || '',
@@ -167,23 +126,19 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   const user = useAppSelector(selectAuthUser);
   const previousTab = useAppSelector(selectPreviousTab);
   const { crops, cropsLoading, cropsLoaded, cropsError } = useAppSelector(selectCropOptionsUi);
-  const {
-    profileLoading,
-    profileLoaded,
-    profileUpdating,
-    addingFarmingDetail,
-    profileError,
-  } = useAppSelector(selectProfileUi);
+  const { farms, farmsLoading, farmsLoaded, addingFarm, farmsError } =
+    useAppSelector(selectFarmsUi);
+  const { profileLoading, profileLoaded, profileUpdating, profileError } =
+    useAppSelector(selectProfileUi);
 
-  const farmingDetailsList = useMemo(
-    () => user?.farmingDetails ?? [],
-    [user?.farmingDetails]
-  );
-
-  const handleAddFarmingDetail = useCallback(
-    (payload: AddFarmingDetailPayload) => dispatch(addFarmingDetail(payload)).unwrap(),
+  const handleAddFarm = useCallback(
+    (payload: AddFarmPayload) => dispatch(addFarm(payload)).unwrap(),
     [dispatch]
   );
+
+  const handleRefreshFarms = useCallback(() => {
+    dispatch(fetchFarms({ force: true }));
+  }, [dispatch]);
 
   const handleGoBack = useCallback(() => {
     const targetTab: ActiveTab =
@@ -244,6 +199,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       dispatch(fetchUserProfile());
     }
   }, [dispatch, isAuthenticated, profileLoaded, profileLoading, profileError]);
+
+  useEffect(() => {
+    if (isAuthenticated && !farmsLoaded && !farmsLoading && !farmsError) {
+      dispatch(fetchFarms());
+    }
+  }, [dispatch, isAuthenticated, farmsLoaded, farmsLoading, farmsError]);
 
   useEffect(() => {
     if (!user) {
@@ -403,9 +364,9 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
     [cropOptions, existingCropOptions]
   );
 
-  const holdingSync = useMemo(
-    () => computeFarmHoldingSync(form?.farmHolding, farmingDetailsList, cropOptions),
-    [cropOptions, farmingDetailsList, form?.farmHolding]
+  const farmAllocation = useMemo(
+    () => computeFarmAllocationSummary(form?.farmHolding ?? user?.holding, farms),
+    [farms, form?.farmHolding, user?.holding]
   );
 
   const isDirty = useMemo(() => {
@@ -417,14 +378,6 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       form.mobile !== base.mobile ||
       form.cropId !== base.cropId ||
       form.farmHolding !== base.farmHolding ||
-      form.cropVariety !== base.cropVariety ||
-      form.cultivationStartDate !== base.cultivationStartDate ||
-      form.expectedHarvestDate !== base.expectedHarvestDate ||
-      form.farmingType !== base.farmingType ||
-      form.irrigationMethod !== base.irrigationMethod ||
-      form.soilType !== base.soilType ||
-      form.sowingMethod !== base.sowingMethod ||
-      form.waterSource !== base.waterSource ||
       form.country !== base.country ||
       form.state !== base.state ||
       form.district !== base.district ||
@@ -449,37 +402,9 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
 
   const handlePrimaryCropChange = useCallback(
     (nextCropId: number) => {
-      const matchedFarm =
-        nextCropId > 0
-          ? (user?.farmingDetailsId
-              ? farmingDetailsList.find(
-                  (d) => d.id === user.farmingDetailsId && d.crop_id === nextCropId
-                )
-              : undefined) || farmingDetailsList.find((d) => d.crop_id === nextCropId)
-          : undefined;
-
-      setForm((prev) => {
-        if (!prev) return prev;
-        if (!matchedFarm) {
-          return { ...prev, cropId: nextCropId };
-        }
-        return {
-          ...prev,
-          cropId: nextCropId,
-          cropVariety: matchedFarm.crop_variety || prev.cropVariety,
-          cultivationStartDate: matchedFarm.cultivation_start_date || prev.cultivationStartDate,
-          expectedHarvestDate: matchedFarm.expected_harvest_date || prev.expectedHarvestDate,
-          farmingType: matchedFarm.farming_type || prev.farmingType,
-          irrigationMethod: matchedFarm.irrigation_method || prev.irrigationMethod,
-          soilType: matchedFarm.soil_type || prev.soilType,
-          sowingMethod: matchedFarm.sowing_method || prev.sowingMethod,
-          waterSource: matchedFarm.water_source || prev.waterSource,
-        };
-      });
-      setErrorMsg(null);
-      setSuccessMsg(null);
+      updateField('cropId', nextCropId);
     },
-    [farmingDetailsList, user?.farmingDetailsId]
+    [updateField]
   );
 
   const handleAvatarUpload = useCallback(
@@ -628,12 +553,19 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       }
 
       const cleanedHolding = sanitizeFarmHoldingInput(form.farmHolding).trim();
-      if (cleanedHolding) {
-        const parsedHolding = Number(cleanedHolding);
-        if (!Number.isFinite(parsedHolding) || parsedHolding <= 0) {
-          setErrorMsg('Please enter a valid positive number for Farm Holding (Acres).');
-          return;
-        }
+      const parsedHolding = cleanedHolding ? Number(cleanedHolding) : 0;
+      if (cleanedHolding && (!Number.isFinite(parsedHolding) || parsedHolding <= 0)) {
+        setErrorMsg('Please enter a valid positive number for Total Farm Holding (Acres).');
+        return;
+      }
+      if (
+        farmAllocation.allocatedFarmsHolding > 0 &&
+        parsedHolding + 0.009 < farmAllocation.allocatedFarmsHolding
+      ) {
+        setErrorMsg(
+          `Total Farm Holding cannot be less than ${formatHoldingNumericString(farmAllocation.allocatedFarmsHolding) || farmAllocation.allocatedFarmsHolding} acres already allocated across your farms.`
+        );
+        return;
       }
 
       const isIndia = form.country.trim().toLowerCase() === 'india';
@@ -647,21 +579,6 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
           setErrorMsg('Please enter a valid postal code (3–10 characters).');
           return;
         }
-      }
-
-      const startDateTrimmed = form.cultivationStartDate.trim();
-      const dateErr = validateFromToDateRange({
-        fromDate: startDateTrimmed,
-        toDate: form.expectedHarvestDate.trim(),
-        allowPastFrom: true,
-        allowPastTo: Boolean(startDateTrimmed),
-        strictAfter: true,
-        fromLabel: 'Cultivation Start Date',
-        toLabel: 'Expected Harvest Date',
-      });
-      if (dateErr) {
-        setErrorMsg(dateErr);
-        return;
       }
 
       setErrorMsg(null);
@@ -737,18 +654,6 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
 
       const resolvedCountryId = resolveCountryId(nextCountry);
       const nextCropId = Number(form.cropId) > 0 ? Number(form.cropId) : null;
-      const hasMultipleFarms = farmingDetailsList.length > 1;
-      const matchedPrimaryFarm =
-        nextCropId !== null
-          ? farmingDetailsList.find((d) => d.crop_id === nextCropId)
-          : undefined;
-      // Backend PUT /updateProfile writes `farm_holding` into the matching crop's farming_details row.
-      // When multiple farms exist, never send the combined multi-crop total as a single crop's holding.
-      const apiFarmHolding = hasMultipleFarms
-        ? matchedPrimaryFarm?.farm_holding
-          ? sanitizeFarmHoldingInput(matchedPrimaryFarm.farm_holding).trim()
-          : undefined
-        : cleanedHolding;
 
       const apiPayload: UpdateProfileRequestPayload = {
         ...(resolvedPayloadUserId ? { userId: resolvedPayloadUserId } : {}),
@@ -757,7 +662,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         email: null,
         mobile: normalizedMobile,
         crop_id: nextCropId,
-        ...(apiFarmHolding !== undefined ? { farm_holding: apiFarmHolding } : {}),
+        farm_holding: cleanedHolding,
         country: nextCountry,
         ...(resolvedCountryId ? { country_id: resolvedCountryId } : {}),
         state: nextState,
@@ -771,26 +676,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         pincode: trimmedPin,
         latitude: hasExplicitCoords ? form.latitude! : null,
         longitude: hasExplicitCoords ? form.longitude! : null,
-        crop_variety: form.cropVariety.trim(),
-        cultivation_start_date: form.cultivationStartDate.trim(),
-        expected_harvest_date: form.expectedHarvestDate.trim(),
-        farming_type: form.farmingType.trim(),
-        irrigation_method: form.irrigationMethod.trim(),
-        soil_type: form.soilType.trim(),
-        sowing_method: form.sowingMethod.trim(),
-        water_source: form.waterSource.trim(),
       };
 
       const selectedCropName =
         nextCropId !== null
           ? cropOptions.find((c) => c.id === nextCropId)?.label || user.primaryCrop
           : undefined;
-      const preservedMultiFarmHolding = hasMultipleFarms
-        ? cleanedHolding ||
-          formatHoldingNumericString(holdingSync.cropsAllocatedHolding) ||
-          user.holding ||
-          ''
-        : undefined;
 
       try {
         const result = await dispatch(
@@ -800,10 +691,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
             removePhoto,
             localOverrides: {
               primaryCrop: selectedCropName,
-              ...(matchedPrimaryFarm ? { farmingDetailsId: matchedPrimaryFarm.id } : {}),
-              ...(preservedMultiFarmHolding !== undefined
-                ? { holding: preservedMultiFarmHolding }
-                : {}),
+              holding: cleanedHolding,
               ...(resolvedCountryId ? { countryId: resolvedCountryId } : {}),
               ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
               ...(resolvedStateCode ? { stateCode: resolvedStateCode } : {}),
@@ -929,9 +817,8 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       cropOptions,
       dispatch,
       districtsList,
-      farmingDetailsList,
+      farmAllocation.allocatedFarmsHolding,
       form,
-      holdingSync.cropsAllocatedHolding,
       profileUpdating,
       revokeAvatarObjectUrl,
       selectedDistrictId,
@@ -939,166 +826,6 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       statesList,
       syncWeatherOnSave,
       t,
-      user,
-      villagesList,
-    ]
-  );
-
-  const handleSetPrimaryFarm = useCallback(
-    async (record: FarmingDetailRecord) => {
-      if (!user || !form || profileUpdating) return;
-
-      const trimmedName = (form.name || user.name || '').trim();
-      if (!trimmedName || trimmedName.length < 2) {
-        setErrorMsg('Please enter your Full Name before updating your primary crop.');
-        return;
-      }
-
-      const rawMobile = (form.mobile || user.phone || '').trim();
-      const countryIso = findCountryByName(form.country)?.iso || DEFAULT_COUNTRY_ISO;
-      const normalizedMobile = normalizeFullPhone(rawMobile, countryIso);
-      if (!isValidE164Mobile(normalizedMobile)) {
-        setErrorMsg('Please enter a valid Mobile Number before updating your primary crop.');
-        return;
-      }
-
-      setErrorMsg(null);
-      setSuccessMsg(null);
-
-      const nextCountry = form.country.trim() || 'India';
-      const nextState = form.state.trim();
-      const nextDistrict = form.district.trim();
-      const nextVillage = form.village.trim();
-      const trimmedPin = sanitizeDigitsInput(form.pincode, 6);
-
-      const selectedStateObj =
-        (selectedStateId ? statesList.find((s) => s.id === selectedStateId) : undefined) ||
-        matchLocationByName(statesList, nextState);
-      const selectedDistrictObj =
-        (selectedDistrictId ? districtsList.find((d) => d.id === selectedDistrictId) : undefined) ||
-        matchLocationByName(districtsList, nextDistrict);
-      const selectedVillageObj = nextVillage
-        ? villagesList.find((v) => v.name.toLowerCase() === nextVillage.toLowerCase())
-        : undefined;
-
-      const resolvedCountryId = resolveCountryId(nextCountry);
-      const resolvedStateId = selectedStateObj?.id ?? selectedStateId ?? user.stateId;
-      const resolvedStateCode =
-        typeof selectedStateObj?.lgd_code === 'number' && selectedStateObj.lgd_code > 0
-          ? String(selectedStateObj.lgd_code)
-          : user.stateCode;
-      const resolvedDistrictId = selectedDistrictObj?.id ?? selectedDistrictId ?? user.districtId;
-      const resolvedDistrictCode =
-        typeof selectedDistrictObj?.lgd_code === 'number' && selectedDistrictObj.lgd_code > 0
-          ? String(selectedDistrictObj.lgd_code)
-          : user.districtCode;
-      const resolvedVillageId = selectedVillageObj?.id ?? user.villageId;
-
-      const resolvedPayloadUserId =
-        (user.rawId || user.id.replace(/^farmer-/, '')).trim() || undefined;
-      const persistedAvatar =
-        user.avatar && !user.avatar.startsWith('blob:') ? user.avatar.trim() : '';
-
-      const hasMultipleFarms = farmingDetailsList.length > 1;
-      const recordHoldingStr = record.farm_holding
-        ? sanitizeFarmHoldingInput(record.farm_holding).trim()
-        : '';
-      const preservedTotalHolding =
-        sanitizeFarmHoldingInput(form.farmHolding).trim() ||
-        formatHoldingNumericString(holdingSync.effectiveTotalHolding) ||
-        user.holding ||
-        '';
-      // Never send the combined multi-crop holding as the new primary farm's `farm_holding`
-      const apiFarmHolding = hasMultipleFarms
-        ? recordHoldingStr || undefined
-        : recordHoldingStr || preservedTotalHolding;
-
-      const nextCropName =
-        record.crop_name?.trim() ||
-        cropOptions.find((c) => c.id === record.crop_id)?.label ||
-        user.primaryCrop;
-
-      const apiPayload: UpdateProfileRequestPayload = {
-        ...(resolvedPayloadUserId ? { userId: resolvedPayloadUserId } : {}),
-        full_name: trimmedName,
-        photo_url: persistedAvatar || null,
-        email: user.email || null,
-        mobile: normalizedMobile,
-        crop_id: record.crop_id,
-        ...(apiFarmHolding !== undefined ? { farm_holding: apiFarmHolding } : {}),
-        country: nextCountry,
-        ...(resolvedCountryId ? { country_id: resolvedCountryId } : {}),
-        state: nextState,
-        ...(resolvedStateId ? { state_id: resolvedStateId } : {}),
-        ...(resolvedStateCode ? { state_code: resolvedStateCode } : {}),
-        district: nextDistrict,
-        ...(resolvedDistrictId ? { district_id: resolvedDistrictId } : {}),
-        ...(resolvedDistrictCode ? { district_code: resolvedDistrictCode } : {}),
-        ...(nextVillage ? { village: nextVillage } : {}),
-        ...(resolvedVillageId ? { village_id: resolvedVillageId } : {}),
-        pincode: trimmedPin,
-        latitude:
-          typeof form.latitude === 'number' && Number.isFinite(form.latitude)
-            ? form.latitude
-            : null,
-        longitude:
-          typeof form.longitude === 'number' && Number.isFinite(form.longitude)
-            ? form.longitude
-            : null,
-        crop_variety: record.crop_variety || '',
-        cultivation_start_date: record.cultivation_start_date || '',
-        expected_harvest_date: record.expected_harvest_date || '',
-        farming_type: record.farming_type || '',
-        irrigation_method: record.irrigation_method || '',
-        soil_type: record.soil_type || '',
-        sowing_method: record.sowing_method || '',
-        water_source: record.water_source || '',
-      };
-
-      try {
-        const result = await dispatch(
-          saveUserProfile({
-            apiPayload,
-            localOverrides: {
-              primaryCrop: nextCropName,
-              farmingDetailsId: record.id,
-              ...(hasMultipleFarms && preservedTotalHolding
-                ? { holding: preservedTotalHolding }
-                : {}),
-              ...(resolvedCountryId ? { countryId: resolvedCountryId } : {}),
-              ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
-              ...(resolvedStateCode ? { stateCode: resolvedStateCode } : {}),
-              ...(resolvedDistrictId ? { districtId: resolvedDistrictId } : {}),
-              ...(resolvedDistrictCode ? { districtCode: resolvedDistrictCode } : {}),
-              ...(resolvedVillageId ? { villageId: resolvedVillageId } : {}),
-            },
-          })
-        ).unwrap();
-
-        isDirtyRef.current = false;
-        setForm(buildInitialFormState(result.user));
-        setSuccessMsg(`${nextCropName || 'Selected farm'} set as primary crop.`);
-      } catch (err) {
-        setErrorMsg(
-          typeof err === 'string' && err
-            ? err
-            : err instanceof Error && err.message
-              ? err.message
-              : 'Unable to update primary crop.'
-        );
-      }
-    },
-    [
-      cropOptions,
-      dispatch,
-      districtsList,
-      farmingDetailsList.length,
-      form,
-      holdingSync.effectiveTotalHolding,
-      profileUpdating,
-      selectedDistrictId,
-      selectedStateId,
-      statesList,
       user,
       villagesList,
     ]
@@ -1149,11 +876,6 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
     );
   }
 
-  const todayIso = getLocalTodayIso();
-  const harvestMinDate = form.cultivationStartDate
-    ? addDaysToIsoDate(form.cultivationStartDate, 1)
-    : todayIso;
-
   return (
     <div className="w-full space-y-4 animate-in fade-in duration-300">
       {/* Calm Page Header with Back Button */}
@@ -1179,8 +901,10 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
           onClick={() => {
             isDirtyRef.current = false;
             dispatch(fetchUserProfile({ force: true }));
+            dispatch(fetchFarms({ force: true }));
+            dispatch(fetchFarmingDetails({ force: true }));
           }}
-          disabled={profileLoading}
+          disabled={profileLoading || farmsLoading}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#d5e7db] bg-white hover:bg-[#f0f7f2] disabled:opacity-60 text-xs font-semibold text-[#113e2e] transition whitespace-nowrap shrink-0 cursor-pointer"
         >
           <RefreshCw
@@ -1303,22 +1027,12 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
             </div>
 
             <div>
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label
-                  htmlFor="profile-crop"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  {t('auth.cropLabel')}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => dispatch(setAddFarmModalOpen(true))}
-                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#175638] hover:underline cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Add Farm</span>
-                </button>
-              </div>
+              <label
+                htmlFor="profile-crop"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                {t('auth.cropLabel')}
+              </label>
               <select
                 id="profile-crop"
                 value={form.cropId || ''}
@@ -1358,7 +1072,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 htmlFor="profile-farm-holding"
                 className="block text-xs font-semibold text-slate-700 mb-1"
               >
-                Farm Holding (Acres)
+                Total Farm Holding (Acres)
               </label>
               <div className="flex items-center rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus-within:bg-white focus-within:border-[#113e2e] overflow-hidden">
                 <input
@@ -1370,303 +1084,30 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                   onChange={(e) =>
                     updateField('farmHolding', sanitizeFarmHoldingInput(e.target.value))
                   }
-                  placeholder={
-                    holdingSync.cropsAllocatedHolding > 0
-                      ? `Crops total: ${formatHoldingNumericString(holdingSync.cropsAllocatedHolding)}`
-                      : 'e.g. 6.5'
-                  }
-                  className="w-full px-3 py-2 bg-transparent focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
+                  placeholder="e.g. 20"
+                  className="w-full px-3 py-2 bg-transparent text-xs sm:text-sm font-medium text-slate-900 focus:outline-none tabular-nums"
                 />
-                <span className="px-2.5 py-2 text-xs font-semibold text-[#175638] bg-[#f0f7f2] border-l border-[#d5e7db] shrink-0">
+                <span className="px-2.5 py-2 text-xs font-semibold text-slate-600 bg-[#edf5ee] border-l border-[#d5e7db] shrink-0">
                   Acres
                 </span>
               </div>
-            </div>
-          </div>
-
-          {(farmingDetailsList.length > 0 || holdingSync.cropsAllocatedHolding > 0) && (
-            <div className="rounded-xl border border-[#dce8df] bg-[#f8faf7] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-600 tabular-nums">
-                <span className="font-semibold text-[#14382d]">Crop Holdings:</span>
-                {holdingSync.cropShares.length > 0 ? (
-                  holdingSync.cropShares.map((share, idx) => (
-                    <span key={share.cropId} className="inline-flex items-center gap-1">
-                      {idx > 0 && <span className="text-slate-300">·</span>}
-                      <span>
-                        {share.cropName}:{' '}
-                        <strong className="font-semibold text-slate-800">
-                          {share.holdingAcres > 0
-                            ? `${formatHoldingNumericString(share.holdingAcres)} ac`
-                            : '—'}
-                        </strong>
-                      </span>
-                    </span>
-                  ))
-                ) : (
-                  <span>No acres assigned on individual farms yet</span>
-                )}
-                {holdingSync.cropsAllocatedHolding > 0 && (
-                  <span className="text-slate-500">
-                    (Total: {formatHoldingNumericString(holdingSync.cropsAllocatedHolding)} ac
-                    {holdingSync.remainingUnallocated > 0
-                      ? ` · ${formatHoldingNumericString(holdingSync.remainingUnallocated)} ac unallocated`
-                      : ''}
-                    )
-                  </span>
-                )}
-              </div>
-
-              {holdingSync.cropsAllocatedHolding > 0 &&
-              Math.abs(
-                parseHoldingAcres(form.farmHolding) - holdingSync.cropsAllocatedHolding
-              ) >= 0.01 ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateField(
-                      'farmHolding',
-                      formatHoldingNumericString(holdingSync.cropsAllocatedHolding)
-                    )
-                  }
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer shrink-0 tabular-nums ${
-                    holdingSync.isOverAllocated
-                      ? 'bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100'
-                      : 'bg-white border border-[#c3dfc9] text-[#175638] hover:bg-[#edf5ee]'
-                  }`}
-                >
-                  {holdingSync.isOverAllocated
-                    ? `Sync to ${formatHoldingNumericString(holdingSync.cropsAllocatedHolding)} ac (crops exceed total)`
-                    : `Match crops total (${formatHoldingNumericString(holdingSync.cropsAllocatedHolding)} ac)`}
-                </button>
-              ) : holdingSync.isFullySynced ? (
-                <span className="text-[11px] font-semibold text-[#175638] bg-[#e6f3ea] border border-[#c3dfc9] px-2 py-0.5 rounded-md shrink-0">
-                  Synced across {holdingSync.totalFarmsCount}{' '}
-                  {holdingSync.totalFarmsCount === 1 ? 'farm' : 'farms'}
-                </span>
-              ) : null}
-            </div>
-          )}
-        </section>
-
-        {/* Section 1B: Crop & Cultivation Details */}
-        <section className="pt-4 border-t border-slate-100 space-y-3">
-          <h3 className="text-sm font-bold text-[#14382d]">Crop &amp; Cultivation Details</h3>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <label
-                htmlFor="profile-crop-variety"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Crop Variety
-              </label>
-              <input
-                id="profile-crop-variety"
-                type="text"
-                value={form.cropVariety}
-                onChange={(e) => updateField('cropVariety', e.target.value)}
-                placeholder="e.g. BPT 5204 / MTU 1010"
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-cultivation-start"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Cultivation Start Date
-              </label>
-              <input
-                id="profile-cultivation-start"
-                type="date"
-                value={form.cultivationStartDate}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setForm((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          cultivationStartDate: val,
-                          expectedHarvestDate:
-                            val && prev.expectedHarvestDate && prev.expectedHarvestDate <= val
-                              ? ''
-                              : prev.expectedHarvestDate,
-                        }
-                      : prev
-                  );
-                  setErrorMsg(null);
-                  setSuccessMsg(null);
-                }}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-expected-harvest"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Expected Harvest Date
-              </label>
-              <input
-                id="profile-expected-harvest"
-                type="date"
-                min={harvestMinDate}
-                value={form.expectedHarvestDate}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val && form.cultivationStartDate && val <= form.cultivationStartDate) {
-                    setErrorMsg('Expected Harvest Date must be after Cultivation Start Date.');
-                    return;
-                  }
-                  if (val && !form.cultivationStartDate && val < todayIso) {
-                    setErrorMsg('Expected Harvest Date must be today or a future date.');
-                    return;
-                  }
-                  updateField('expectedHarvestDate', val);
-                }}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-farming-type"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Farming Type
-              </label>
-              <select
-                id="profile-farming-type"
-                value={form.farmingType}
-                onChange={(e) => updateField('farmingType', e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
-              >
-                <option value="">Select farming type</option>
-                {form.farmingType &&
-                  !FARMING_TYPE_OPTIONS.some((opt) => opt === form.farmingType) && (
-                    <option value={form.farmingType}>{form.farmingType}</option>
-                  )}
-                {FARMING_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-irrigation-method"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Irrigation Method
-              </label>
-              <select
-                id="profile-irrigation-method"
-                value={form.irrigationMethod}
-                onChange={(e) => updateField('irrigationMethod', e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
-              >
-                <option value="">Select irrigation method</option>
-                {form.irrigationMethod &&
-                  !IRRIGATION_METHOD_OPTIONS.some((opt) => opt === form.irrigationMethod) && (
-                    <option value={form.irrigationMethod}>{form.irrigationMethod}</option>
-                  )}
-                {IRRIGATION_METHOD_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-soil-type"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Soil Type
-              </label>
-              <select
-                id="profile-soil-type"
-                value={form.soilType}
-                onChange={(e) => updateField('soilType', e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
-              >
-                <option value="">Select soil type</option>
-                {form.soilType &&
-                  !SOIL_TYPE_OPTIONS.some((opt) => opt === form.soilType) && (
-                    <option value={form.soilType}>{form.soilType}</option>
-                  )}
-                {SOIL_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-sowing-method"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Sowing Method
-              </label>
-              <select
-                id="profile-sowing-method"
-                value={form.sowingMethod}
-                onChange={(e) => updateField('sowingMethod', e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
-              >
-                <option value="">Select sowing method</option>
-                {form.sowingMethod &&
-                  !SOWING_METHOD_OPTIONS.some((opt) => opt === form.sowingMethod) && (
-                    <option value={form.sowingMethod}>{form.sowingMethod}</option>
-                  )}
-                {SOWING_METHOD_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="profile-water-source"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Water Source
-              </label>
-              <select
-                id="profile-water-source"
-                value={form.waterSource}
-                onChange={(e) => updateField('waterSource', e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 cursor-pointer"
-              >
-                <option value="">Select water source</option>
-                {form.waterSource &&
-                  !WATER_SOURCE_OPTIONS.some((opt) => opt === form.waterSource) && (
-                    <option value={form.waterSource}>{form.waterSource}</option>
-                  )}
-                {WATER_SOURCE_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+              <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                {farms.length > 0
+                  ? `${formatHoldingNumericString(farmAllocation.allocatedFarmsHolding) || '0'} ac allocated across ${farms.length} ${farms.length === 1 ? 'farm' : 'farms'} · ${formatHoldingNumericString(farmAllocation.remainingForNewFarm) || '0'} ac available`
+                  : 'Total farm land you own (distributed across farms below)'}
+              </p>
             </div>
           </div>
         </section>
 
-        {/* Section 2: Farm Location */}
+        {/* Section 2: Farmer Address (Common Location) */}
         <section className="pt-4 border-t border-slate-100 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div>
-              <h3 className="text-sm font-bold text-[#14382d]">{t('auth.farmAddressLabel')}</h3>
+              <h3 className="text-sm font-bold text-[#14382d]">Farmer Address</h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Common farmer address (crops in My Crops can specify individual field locations)
+              </p>
               {typeof form.latitude === 'number' && typeof form.longitude === 'number' && (
                 <p className="text-[11px] text-[#175638] mt-0.5">GPS location linked</p>
               )}
@@ -1998,19 +1439,16 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         </div>
       </form>
 
-      {/* Multiple Farm / Cultivation Forms Section (POST /api/auth/farmingDetails) */}
-      <FarmingFormsSection
-        farmingDetails={farmingDetailsList}
-        primaryDetailsId={form.cropId === user.cropId ? user.farmingDetailsId : undefined}
-        primaryCropId={form.cropId}
-        totalProfileHolding={form.farmHolding}
-        defaultCropId={form.cropId || cropOptions[0]?.id || 0}
-        cropOptions={cropOptions}
-        cropsLoading={cropsLoading}
-        submitting={addingFarmingDetail}
-        settingPrimary={profileUpdating}
-        onAddFarmingDetail={handleAddFarmingDetail}
-        onSetPrimaryFarm={handleSetPrimaryFarm}
+      {/* Registered Farms (GET /api/crop/farmList & POST /api/crop/addFarm) */}
+      <ProfileFarmsSection
+        farms={farms}
+        farmsLoading={farmsLoading}
+        addingFarm={addingFarm}
+        farmsError={farmsError}
+        savedProfileHolding={user.holding || ''}
+        draftProfileHolding={form.farmHolding}
+        onAddFarm={handleAddFarm}
+        onRefreshFarms={handleRefreshFarms}
       />
     </div>
   );

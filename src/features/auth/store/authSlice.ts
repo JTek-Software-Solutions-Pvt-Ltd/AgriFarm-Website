@@ -6,8 +6,10 @@
 import { createAsyncThunk, createSelector, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import {
   AddFarmingDetailPayload,
+  AddFarmPayload,
   CropOptionItem,
   FarmingDetailRecord,
+  FarmRecord,
   RegisterRequestPayload,
   UpdateProfileRequestPayload,
   UserProfile,
@@ -25,8 +27,10 @@ import {
   formatPhoneForDisplay,
   isValidE164Mobile,
   mapApiUserToProfile,
+  normalizeFarmRecord,
   normalizeFarmingDetailRecord,
   normalizeFarmingDetailsList,
+  normalizeFarmsList,
   normalizeFullPhone,
   releasePendingPhotoBlob,
   resolveCountryId,
@@ -47,7 +51,6 @@ import {
   matchLocationByName,
 } from '../../../shared/services/locationApi';
 import { BACKEND_ORIGIN, apiFetch } from '../../../shared/config/api';
-import { resolveSyncedProfileHoldingAfterFarmAdd } from '../utils/farmingSync';
 
 export type AuthStep = 'mobile' | 'register' | 'otp';
 export type OtpOrigin = 'login' | 'register';
@@ -74,6 +77,14 @@ export interface AuthState {
   cropsLoading: boolean;
   cropsLoaded: boolean;
   cropsError: string | null;
+  farms: FarmRecord[];
+  farmsLoading: boolean;
+  farmsLoaded: boolean;
+  addingFarm: boolean;
+  farmsError: string | null;
+  farmingDetailsLoading: boolean;
+  farmingDetailsLoaded: boolean;
+  farmingDetailsError: string | null;
   profileLoading: boolean;
   profileLoaded: boolean;
   profileUpdating: boolean;
@@ -114,6 +125,14 @@ const initialState: AuthState = {
   cropsLoading: false,
   cropsLoaded: false,
   cropsError: null,
+  farms: [],
+  farmsLoading: false,
+  farmsLoaded: false,
+  addingFarm: false,
+  farmsError: null,
+  farmingDetailsLoading: false,
+  farmingDetailsLoaded: false,
+  farmingDetailsError: null,
   profileLoading: false,
   profileLoaded: false,
   profileUpdating: false,
@@ -923,8 +942,9 @@ export const saveUserProfile = createAsyncThunk<
           'Farmer Partner',
         holding:
           localOverrides?.holding ??
-          (serverProfile?.holding ||
-            (hasExplicitHolding ? submittedHolding : baseUser?.holding || '')),
+          (hasExplicitHolding
+            ? submittedHolding
+            : serverProfile?.holding || baseUser?.holding || ''),
         station:
           localOverrides?.station ||
           serverProfile?.station ||
@@ -1216,17 +1236,7 @@ export const syncProfileWithLocation = createAsyncThunk<
   );
 
   const activeCropId = typeof user.cropId === 'number' && user.cropId > 0 ? user.cropId : 1;
-  const hasMultiFarms = Boolean(user.farmingDetails && user.farmingDetails.length > 1);
-  const matchingPrimaryFarm = hasMultiFarms
-    ? user.farmingDetails!.find(
-        (d) =>
-          (user.farmingDetailsId ? d.id === user.farmingDetailsId : false) ||
-          d.crop_id === activeCropId
-      )
-    : undefined;
-  const payloadFarmHolding = hasMultiFarms
-    ? matchingPrimaryFarm?.farm_holding?.trim() || undefined
-    : user.holding?.trim() || undefined;
+  const payloadFarmHolding = user.holding?.trim() || undefined;
 
   const apiPayload: UpdateProfileRequestPayload = {
     userId,
@@ -1300,8 +1310,263 @@ export const syncProfileWithLocation = createAsyncThunk<
 });
 
 /**
- * Adds a new farm / cultivation form entry for the authenticated farmer via POST /api/auth/farmingDetails
- * and refreshes profile farming_details without duplicate requests.
+ * Fetches the authenticated farmer's registered farms via GET /api/crop/farmList.
+ */
+export const fetchFarms = createAsyncThunk<
+  FarmRecord[],
+  { force?: boolean } | void,
+  { state: { auth: AuthState }; rejectValue: string }
+>(
+  'auth/fetchFarms',
+  async (_arg, { getState, rejectWithValue, signal }) => {
+    const { auth } = getState();
+    if (!auth.isAuthenticated) {
+      return rejectWithValue('Sign in required to load farms.');
+    }
+    try {
+      const response = await apiFetch(
+        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.FARM_LIST}`,
+        {
+          method: 'GET',
+          headers: {
+            accept: '*/*',
+            ...getAuthHeaders(),
+          },
+          signal,
+        },
+        'api'
+      );
+
+      const data = await response.json().catch(() => ({}));
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
+
+      if (!response.ok || data?.success === false) {
+        return rejectWithValue(serverMsg || 'Failed to load farms.');
+      }
+
+      const rawList = Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : [];
+      return normalizeFarmsList(rawList);
+    } catch (err) {
+      return rejectWithValue(formatNetworkError(err, 'Unable to load farms.'));
+    }
+  },
+  {
+    condition: (arg, { getState }) => {
+      const { auth } = getState();
+      if (!auth.isAuthenticated || auth.farmsLoading) return false;
+      if (auth.farmsLoaded && !(arg && arg.force)) return false;
+      if (auth.farmsError && !(arg && arg.force)) return false;
+      return true;
+    },
+  }
+);
+
+/**
+ * Creates a new farm under the authenticated farmer's holding via POST /api/crop/addFarm.
+ */
+export const addFarm = createAsyncThunk<
+  { farms: FarmRecord[]; addedFarm: FarmRecord | null; message: string },
+  AddFarmPayload,
+  { state: { auth: AuthState }; rejectValue: string }
+>(
+  'auth/addFarm',
+  async (payload, { getState, rejectWithValue, signal }) => {
+    const { auth } = getState();
+    if (!auth.isAuthenticated) {
+      return rejectWithValue('Sign in required to add a farm.');
+    }
+
+    const requestBody = {
+      farm_name: payload.farm_name.trim(),
+      farm_holding: payload.farm_holding,
+      farm_holding_unit: (payload.farm_holding_unit || 'Acre').trim() || 'Acre',
+    };
+
+    try {
+      const response = await apiFetch(
+        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.ADD_FARM}`,
+        {
+          method: 'POST',
+          headers: {
+            ...AUTH_REQUEST_HEADERS,
+            ...getAuthHeaders(),
+          },
+          body: JSON.stringify(requestBody),
+          signal,
+        },
+        'api'
+      );
+
+      const data = await response.json().catch(() => ({}));
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
+
+      if (!response.ok || data?.success === false) {
+        return rejectWithValue(serverMsg || 'Failed to add farm.');
+      }
+
+      const addedFarm = normalizeFarmRecord(data?.data ?? data);
+      let nextFarms: FarmRecord[] | null = null;
+
+      try {
+        const listRes = await apiFetch(
+          `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.FARM_LIST}`,
+          {
+            method: 'GET',
+            headers: {
+              accept: '*/*',
+              ...getAuthHeaders(),
+            },
+            signal,
+          },
+          'api'
+        );
+        const listJson = await listRes.json().catch(() => null);
+        if (listRes.ok && listJson?.success !== false && Array.isArray(listJson?.data)) {
+          nextFarms = normalizeFarmsList(listJson.data);
+        }
+      } catch {
+        // Fallback to local append if GET /farmList fails transiently
+      }
+
+      if (!nextFarms) {
+        const prev = Array.isArray(auth.farms) ? auth.farms : [];
+        nextFarms = addedFarm
+          ? [...prev.filter((f) => f.farm_id !== addedFarm.farm_id), addedFarm]
+          : prev;
+      } else if (addedFarm && !nextFarms.some((f) => f.farm_id === addedFarm.farm_id)) {
+        nextFarms = [...nextFarms, addedFarm];
+      }
+
+      return {
+        farms: nextFarms,
+        addedFarm,
+        message: serverMsg || 'Farm added successfully.',
+      };
+    } catch (err) {
+      return rejectWithValue(formatNetworkError(err, 'Unable to add farm.'));
+    }
+  },
+  {
+    condition: (payload, { getState }) => {
+      const { auth } = getState();
+      if (!auth.isAuthenticated || auth.addingFarm) return false;
+      return Boolean(payload.farm_name?.trim()) && payload.farm_holding > 0;
+    },
+  }
+);
+
+function enrichFarmingDetailsWithContext(
+  items: FarmingDetailRecord[],
+  prevList: FarmingDetailRecord[],
+  farms: FarmRecord[],
+  crops: CropOptionItem[]
+): FarmingDetailRecord[] {
+  const prevById = new Map(prevList.map((p) => [p.id, p]));
+  const farmById = new Map(farms.map((f) => [f.farm_id, f]));
+  const cropById = new Map(crops.map((c) => [c.id, c]));
+
+  return items.map((item) => {
+    const prev = prevById.get(item.id);
+    const resolvedFarmId = item.farm_id ?? prev?.farm_id;
+    const matchedFarm = resolvedFarmId ? farmById.get(resolvedFarmId) : undefined;
+    const resolvedFarmName =
+      item.farm_name || matchedFarm?.farm_name || prev?.farm_name || undefined;
+    const resolvedCropName =
+      item.crop_name || cropById.get(item.crop_id)?.label || prev?.crop_name || '';
+
+    return {
+      ...item,
+      ...(resolvedFarmId ? { farm_id: resolvedFarmId } : {}),
+      ...(resolvedFarmName ? { farm_name: resolvedFarmName } : {}),
+      crop_name: resolvedCropName,
+      ...(item.state_id || prev?.state_id
+        ? { state_id: item.state_id ?? prev?.state_id }
+        : {}),
+      ...(item.state_name || prev?.state_name
+        ? { state_name: item.state_name ?? prev?.state_name }
+        : {}),
+      ...(item.district_id || prev?.district_id
+        ? { district_id: item.district_id ?? prev?.district_id }
+        : {}),
+      ...(item.district_name || prev?.district_name
+        ? { district_name: item.district_name ?? prev?.district_name }
+        : {}),
+      ...(item.village_id || prev?.village_id
+        ? { village_id: item.village_id ?? prev?.village_id }
+        : {}),
+      ...(item.village_name || prev?.village_name
+        ? { village_name: item.village_name ?? prev?.village_name }
+        : {}),
+      ...(item.pincode || prev?.pincode
+        ? { pincode: item.pincode ?? prev?.pincode }
+        : {}),
+    };
+  });
+}
+
+/**
+ * Fetches the authenticated farmer's cultivated crops via GET /api/crop/farmingDetails.
+ */
+export const fetchFarmingDetails = createAsyncThunk<
+  FarmingDetailRecord[],
+  { force?: boolean } | void,
+  { state: { auth: AuthState }; rejectValue: string }
+>(
+  'auth/fetchFarmingDetails',
+  async (_arg, { getState, rejectWithValue, signal }) => {
+    const { auth } = getState();
+    if (!auth.isAuthenticated) {
+      return rejectWithValue('Sign in required to load cultivated crops.');
+    }
+
+    try {
+      const response = await apiFetch(
+        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.FARMING_DETAILS}`,
+        {
+          method: 'GET',
+          headers: {
+            accept: '*/*',
+            ...getAuthHeaders(),
+          },
+          signal,
+        },
+        'api'
+      );
+
+      const data = await response.json().catch(() => ({}));
+      const serverMsg = typeof data?.message === 'string' ? data.message : '';
+
+      if (!response.ok || data?.success === false) {
+        return rejectWithValue(serverMsg || 'Failed to fetch crop farming details.');
+      }
+
+      const rawList =
+        data?.data?.farming_details ??
+        data?.farming_details ??
+        (Array.isArray(data?.data) ? data.data : []);
+      const normalized = normalizeFarmingDetailsList(rawList);
+      const prevList = Array.isArray(auth.user?.farmingDetails)
+        ? auth.user.farmingDetails
+        : [];
+      return enrichFarmingDetailsWithContext(normalized, prevList, auth.farms, auth.crops);
+    } catch (err) {
+      return rejectWithValue(formatNetworkError(err, 'Unable to load crop farming details.'));
+    }
+  },
+  {
+    condition: (arg, { getState }) => {
+      const { auth } = getState();
+      if (!auth.isAuthenticated || auth.farmingDetailsLoading) return false;
+      if (auth.farmingDetailsLoaded && !(arg && arg.force)) return false;
+      if (auth.farmingDetailsError && !(arg && arg.force)) return false;
+      return true;
+    },
+  }
+);
+
+/**
+ * Adds a cultivated crop to a specific farm via POST /api/crop/addFarmingCropDetails
+ * and refreshes cultivated crop details from GET /api/crop/farmingDetails.
  */
 export const addFarmingDetail = createAsyncThunk<
   { user: UserProfile; message: string; addedRecord?: FarmingDetailRecord | null },
@@ -1314,11 +1579,30 @@ export const addFarmingDetail = createAsyncThunk<
     const decoded = auth.token ? decodeJwtPayload(auth.token) : null;
     const userId = resolveNumericUserId(auth.user, decoded);
     if (!auth.isAuthenticated || !auth.user || !userId) {
-      return rejectWithValue('Sign in required to add farming details.');
+      return rejectWithValue('Sign in required to add crop details.');
     }
 
     const requestBody: Record<string, unknown> = {
+      farm_id: Math.trunc(payload.farm_id),
       crop_id: Math.trunc(payload.crop_id),
+      ...(typeof payload.state_id === 'number' &&
+      Number.isFinite(payload.state_id) &&
+      payload.state_id > 0
+        ? { state_id: Math.trunc(payload.state_id) }
+        : {}),
+      ...(typeof payload.district_id === 'number' &&
+      Number.isFinite(payload.district_id) &&
+      payload.district_id > 0
+        ? { district_id: Math.trunc(payload.district_id) }
+        : {}),
+      ...(typeof payload.village_id === 'number' &&
+      Number.isFinite(payload.village_id) &&
+      payload.village_id > 0
+        ? { village_id: Math.trunc(payload.village_id) }
+        : {}),
+      ...(payload.pincode && payload.pincode.trim()
+        ? { pincode: payload.pincode.trim() }
+        : {}),
       crop_variety: (payload.crop_variety || '').trim(),
       cultivation_start_date: (payload.cultivation_start_date || '').trim() || undefined,
       expected_harvest_date: (payload.expected_harvest_date || '').trim() || undefined,
@@ -1336,7 +1620,7 @@ export const addFarmingDetail = createAsyncThunk<
 
     try {
       const response = await apiFetch(
-        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.FARMING_DETAILS}`,
+        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.ADD_FARMING_CROP_DETAILS}`,
         {
           method: 'POST',
           headers: {
@@ -1353,7 +1637,7 @@ export const addFarmingDetail = createAsyncThunk<
       const serverMsg = typeof data?.message === 'string' ? data.message : '';
 
       if (!response.ok || data?.success === false) {
-        return rejectWithValue(serverMsg || 'Failed to add farm plot details.');
+        return rejectWithValue(serverMsg || 'Failed to add crop details.');
       }
 
       const rawList = data?.data?.farming_details ?? data?.farming_details;
@@ -1364,12 +1648,13 @@ export const addFarmingDetail = createAsyncThunk<
       const prevFarmingDetails = Array.isArray(auth.user.farmingDetails)
         ? auth.user.farmingDetails
         : [];
-      let mergedUser: UserProfile;
+      const matchedFarm = auth.farms.find((f) => f.farm_id === payload.farm_id);
+      const resolvedPayloadFarmName = payload.farm_name?.trim() || matchedFarm?.farm_name;
 
       if (nextFarmingDetails.length === 0) {
         try {
-          const profileRes = await apiFetch(
-            `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.GET_PROFILE(userId)}`,
+          const detailsRes = await apiFetch(
+            `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.FARMING_DETAILS}`,
             {
               method: 'GET',
               headers: {
@@ -1380,38 +1665,17 @@ export const addFarmingDetail = createAsyncThunk<
             },
             'api'
           );
-          const profileJson = await profileRes.json().catch(() => null);
-          if (profileRes.ok && profileJson?.success !== false && profileJson?.data) {
-            const refreshed = mapApiUserToProfile(
-              profileJson,
-              auth.user.phone || '',
-              null,
-              decoded
-            );
-            nextFarmingDetails = refreshed.farmingDetails ?? [];
-            const syncedHolding = resolveSyncedProfileHoldingAfterFarmAdd({
-              prevProfileHoldingRaw: auth.user.holding || refreshed.holding,
-              prevFarmingDetails,
-              nextFarmingDetails,
-            });
-            mergedUser = {
-              ...auth.user,
-              ...refreshed,
-              holding: syncedHolding || refreshed.holding || auth.user.holding || '',
-              avatar:
-                refreshed.avatar ||
-                (auth.user.avatar && !auth.user.avatar.startsWith('blob:')
-                  ? auth.user.avatar
-                  : ''),
-            };
-          } else {
-            mergedUser = { ...auth.user };
+          const detailsJson = await detailsRes.json().catch(() => null);
+          if (detailsRes.ok && detailsJson?.success !== false) {
+            const fetchedRaw =
+              detailsJson?.data?.farming_details ??
+              detailsJson?.farming_details ??
+              (Array.isArray(detailsJson?.data) ? detailsJson.data : []);
+            nextFarmingDetails = normalizeFarmingDetailsList(fetchedRaw);
           }
         } catch {
-          mergedUser = { ...auth.user };
+          // Fallback to createdRecord merge if GET /farmingDetails fails transiently
         }
-      } else {
-        mergedUser = { ...auth.user };
       }
 
       if (nextFarmingDetails.length === 0 && createdRecord) {
@@ -1421,122 +1685,95 @@ export const addFarmingDetail = createAsyncThunk<
           '';
         const enrichedRecord: FarmingDetailRecord = {
           ...createdRecord,
+          farm_id: createdRecord.farm_id ?? Math.trunc(payload.farm_id),
+          ...(createdRecord.farm_name || resolvedPayloadFarmName
+            ? { farm_name: createdRecord.farm_name ?? resolvedPayloadFarmName }
+            : {}),
           crop_name: cropLabel,
+          ...(createdRecord.state_id || payload.state_id
+            ? { state_id: createdRecord.state_id ?? payload.state_id }
+            : {}),
+          ...(createdRecord.state_name || payload.state_name
+            ? { state_name: createdRecord.state_name ?? payload.state_name }
+            : {}),
+          ...(createdRecord.district_id || payload.district_id
+            ? { district_id: createdRecord.district_id ?? payload.district_id }
+            : {}),
+          ...(createdRecord.district_name || payload.district_name
+            ? { district_name: createdRecord.district_name ?? payload.district_name }
+            : {}),
+          ...(createdRecord.village_id || payload.village_id
+            ? { village_id: createdRecord.village_id ?? payload.village_id }
+            : {}),
+          ...(createdRecord.village_name || payload.village_name
+            ? { village_name: createdRecord.village_name ?? payload.village_name }
+            : {}),
+          ...(createdRecord.pincode || payload.pincode
+            ? { pincode: createdRecord.pincode ?? payload.pincode }
+            : {}),
         };
         const deduped = prevFarmingDetails.filter((item) => item.id !== enrichedRecord.id);
         nextFarmingDetails = [...deduped, enrichedRecord];
-        mergedUser = {
-          ...mergedUser,
-          farmingDetails: nextFarmingDetails,
-          registeredParcelsCount: nextFarmingDetails.length || mergedUser.registeredParcelsCount,
-        };
       } else if (nextFarmingDetails.length > 0) {
-        mergedUser = {
-          ...mergedUser,
-          farmingDetails: nextFarmingDetails,
-          registeredParcelsCount: nextFarmingDetails.length || mergedUser.registeredParcelsCount,
-        };
+        const withContext = enrichFarmingDetailsWithContext(
+          nextFarmingDetails,
+          prevFarmingDetails,
+          auth.farms,
+          auth.crops
+        );
+        nextFarmingDetails = withContext.map((item) => {
+          const matchesCreated = createdRecord && item.id === createdRecord.id;
+          const matchesJustAdded =
+            !createdRecord &&
+            item.crop_id === payload.crop_id &&
+            !prevFarmingDetails.some((p) => p.id === item.id);
+          if (!matchesCreated && !matchesJustAdded) return item;
+          return {
+            ...item,
+            farm_id: item.farm_id ?? Math.trunc(payload.farm_id),
+            ...(item.farm_name || resolvedPayloadFarmName
+              ? { farm_name: item.farm_name ?? resolvedPayloadFarmName }
+              : {}),
+            ...(item.state_id || payload.state_id
+              ? { state_id: item.state_id ?? payload.state_id }
+              : {}),
+            ...(item.state_name || payload.state_name
+              ? { state_name: item.state_name ?? payload.state_name }
+              : {}),
+            ...(item.district_id || payload.district_id
+              ? { district_id: item.district_id ?? payload.district_id }
+              : {}),
+            ...(item.district_name || payload.district_name
+              ? { district_name: item.district_name ?? payload.district_name }
+              : {}),
+            ...(item.village_id || payload.village_id
+              ? { village_id: item.village_id ?? payload.village_id }
+              : {}),
+            ...(item.village_name || payload.village_name
+              ? { village_name: item.village_name ?? payload.village_name }
+              : {}),
+            ...(item.pincode || payload.pincode
+              ? { pincode: item.pincode ?? payload.pincode }
+              : {}),
+          };
+        });
       }
 
-      const syncedHolding = resolveSyncedProfileHoldingAfterFarmAdd({
-        prevProfileHoldingRaw: auth.user.holding || mergedUser.holding,
-        prevFarmingDetails,
-        nextFarmingDetails,
-      });
-      if (syncedHolding) {
-        mergedUser.holding = syncedHolding;
-      }
+      const mergedUser: UserProfile = {
+        ...auth.user,
+        farmingDetails: nextFarmingDetails,
+        registeredParcelsCount: nextFarmingDetails.length || auth.user.registeredParcelsCount,
+      };
 
-      // If user has no primary crop yet (or added their very first crop), set primary crop from first farm
-      const firstFarm = nextFarmingDetails[0];
-      if ((!mergedUser.cropId || mergedUser.cropId <= 0) && firstFarm) {
-        mergedUser.cropId = firstFarm.crop_id;
+      // If user has no primary crop yet, default to the first cultivated crop
+      const firstCrop = nextFarmingDetails[0];
+      if ((!mergedUser.cropId || mergedUser.cropId <= 0) && firstCrop) {
+        mergedUser.cropId = firstCrop.crop_id;
         mergedUser.primaryCrop =
-          firstFarm.crop_name ||
-          auth.crops.find((c) => c.id === firstFarm.crop_id)?.label ||
+          firstCrop.crop_name ||
+          auth.crops.find((c) => c.id === firstCrop.crop_id)?.label ||
           mergedUser.primaryCrop;
-        mergedUser.farmingDetailsId = firstFarm.id;
-      }
-
-      // Only sync back to PUT /updateProfile when this is the user's single/first farm;
-      // when multiple farms exist, sending summed `farm_holding` would overwrite the primary farm's plot acreage.
-      const prevHoldingTrimmed = (auth.user.holding || '').trim();
-      const holdingChanged = Boolean(syncedHolding && syncedHolding !== prevHoldingTrimmed);
-      const cropNewlyAssigned = Boolean(
-        (!auth.user.cropId || auth.user.cropId <= 0) && mergedUser.cropId
-      );
-      if (nextFarmingDetails.length <= 1 && (holdingChanged || cropNewlyAssigned)) {
-        try {
-          const fallbackIso =
-            findCountryByName(mergedUser.country)?.iso || DEFAULT_COUNTRY_ISO;
-          const normalizedMobile = normalizeFullPhone(mergedUser.phone || '', fallbackIso);
-          if (mergedUser.name?.trim() && isValidE164Mobile(normalizedMobile)) {
-            const syncForm = new FormData();
-            syncForm.append('userId', String(userId));
-            syncForm.append('full_name', mergedUser.name.trim());
-            if (mergedUser.email?.trim()) syncForm.append('email', mergedUser.email.trim());
-            syncForm.append('mobile', normalizedMobile);
-            if (syncedHolding) {
-              syncForm.append('farm_holding', syncedHolding);
-            }
-            if (mergedUser.cropId && mergedUser.cropId > 0) {
-              syncForm.append('crop_id', String(mergedUser.cropId));
-            }
-            if (mergedUser.country?.trim()) syncForm.append('country', mergedUser.country.trim());
-            if (mergedUser.countryId) syncForm.append('country_id', String(mergedUser.countryId));
-            if (mergedUser.state?.trim()) syncForm.append('state', mergedUser.state.trim());
-            if (mergedUser.stateId) syncForm.append('state_id', String(mergedUser.stateId));
-            if (mergedUser.stateCode && /^\d+$/.test(mergedUser.stateCode.trim())) {
-              syncForm.append('state_code', mergedUser.stateCode.trim());
-            }
-            if (mergedUser.district?.trim()) syncForm.append('district', mergedUser.district.trim());
-            if (mergedUser.districtId) syncForm.append('district_id', String(mergedUser.districtId));
-            if (mergedUser.districtCode && /^\d+$/.test(mergedUser.districtCode.trim())) {
-              syncForm.append('district_code', mergedUser.districtCode.trim());
-            }
-            if (mergedUser.village?.trim()) syncForm.append('village', mergedUser.village.trim());
-            if (mergedUser.villageId) syncForm.append('village_id', String(mergedUser.villageId));
-            if (mergedUser.pincode?.trim()) syncForm.append('pincode', mergedUser.pincode.trim());
-            if (typeof mergedUser.latitude === 'number' && Number.isFinite(mergedUser.latitude)) {
-              syncForm.append('latitude', String(mergedUser.latitude));
-            }
-            if (typeof mergedUser.longitude === 'number' && Number.isFinite(mergedUser.longitude)) {
-              syncForm.append('longitude', String(mergedUser.longitude));
-            }
-            if (mergedUser.cropVariety) syncForm.append('crop_variety', mergedUser.cropVariety);
-            if (mergedUser.cultivationStartDate) {
-              syncForm.append('cultivation_start_date', mergedUser.cultivationStartDate);
-            }
-            if (mergedUser.expectedHarvestDate) {
-              syncForm.append('expected_harvest_date', mergedUser.expectedHarvestDate);
-            }
-            if (mergedUser.farmingType) syncForm.append('farming_type', mergedUser.farmingType);
-            if (mergedUser.irrigationMethod) {
-              syncForm.append('irrigation_method', mergedUser.irrigationMethod);
-            }
-            if (mergedUser.soilType) syncForm.append('soil_type', mergedUser.soilType);
-            if (mergedUser.sowingMethod) syncForm.append('sowing_method', mergedUser.sowingMethod);
-            if (mergedUser.waterSource) syncForm.append('water_source', mergedUser.waterSource);
-            if (mergedUser.avatar && !mergedUser.avatar.startsWith('blob:')) {
-              syncForm.append('photo_url', mergedUser.avatar.trim());
-            }
-            await apiFetch(
-              `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.UPDATE_PROFILE(userId)}`,
-              {
-                method: 'PUT',
-                headers: {
-                  accept: '*/*',
-                  ...getAuthHeaders(),
-                },
-                body: syncForm,
-                signal,
-              },
-              'api'
-            );
-          }
-        } catch {
-          // Local synced holding is already preserved cleanly if background PUT fails transiently
-        }
+        mergedUser.farmingDetailsId = firstCrop.id;
       }
 
       if (auth.token) {
@@ -1545,21 +1782,28 @@ export const addFarmingDetail = createAsyncThunk<
 
       return {
         user: mergedUser,
-        message: serverMsg || 'Farm cultivation form added successfully.',
+        message: serverMsg || 'Crop added successfully.',
         addedRecord:
           createdRecord ??
           mergedUser.farmingDetails?.[mergedUser.farmingDetails.length - 1] ??
           null,
       };
     } catch (err) {
-      return rejectWithValue(formatNetworkError(err, 'Unable to add farm cultivation details.'));
+      return rejectWithValue(formatNetworkError(err, 'Unable to add crop details.'));
     }
   },
   {
     condition: (payload, { getState }) => {
       const { auth } = getState();
       if (!auth.isAuthenticated || auth.addingFarmingDetail) return false;
-      return typeof payload.crop_id === 'number' && Number.isFinite(payload.crop_id) && payload.crop_id > 0;
+      return (
+        typeof payload.farm_id === 'number' &&
+        Number.isFinite(payload.farm_id) &&
+        payload.farm_id > 0 &&
+        typeof payload.crop_id === 'number' &&
+        Number.isFinite(payload.crop_id) &&
+        payload.crop_id > 0
+      );
     },
   }
 );
@@ -1618,6 +1862,14 @@ const authSlice = createSlice({
       state.lastOtpMobile = null;
       state.lastOtpSentAt = 0;
       state.lastFailedVerifyKey = null;
+      state.farms = [];
+      state.farmsLoading = false;
+      state.farmsLoaded = false;
+      state.addingFarm = false;
+      state.farmsError = null;
+      state.farmingDetailsLoading = false;
+      state.farmingDetailsLoaded = false;
+      state.farmingDetailsError = null;
       state.profileLoading = false;
       state.profileLoaded = false;
       state.profileUpdating = false;
@@ -1715,6 +1967,11 @@ const authSlice = createSlice({
           state.statusMessage = null;
           state.profileLoaded = false;
           state.profileError = null;
+          state.farms = [];
+          state.farmsLoaded = false;
+          state.farmsError = null;
+          state.farmingDetailsLoaded = false;
+          state.farmingDetailsError = null;
         } else if (action.payload.outcome === 'already_registered') {
           state.pendingPhone = action.payload.mobile;
           state.pendingCountryIso = action.payload.countryIso;
@@ -1761,6 +2018,11 @@ const authSlice = createSlice({
         state.lastFailedVerifyKey = null;
         state.profileLoaded = false;
         state.profileError = null;
+        state.farms = [];
+        state.farmsLoaded = false;
+        state.farmsError = null;
+        state.farmingDetailsLoaded = false;
+        state.farmingDetailsError = null;
       })
       .addCase(verifyOtp.rejected, (state, action) => {
         state.verifyingOtp = false;
@@ -1840,6 +2102,74 @@ const authSlice = createSlice({
       .addCase(syncProfileWithLocation.rejected, (state) => {
         state.locationSyncing = false;
       })
+      // fetchFarms
+      .addCase(fetchFarms.pending, (state) => {
+        state.farmsLoading = true;
+        state.farmsError = null;
+      })
+      .addCase(fetchFarms.fulfilled, (state, action) => {
+        state.farmsLoading = false;
+        state.farmsLoaded = true;
+        state.farms = action.payload;
+        state.farmsError = null;
+      })
+      .addCase(fetchFarms.rejected, (state, action) => {
+        state.farmsLoading = false;
+        if (!action.meta.condition) {
+          state.farmsError = action.payload || 'Failed to load farms.';
+        }
+      })
+      // addFarm
+      .addCase(addFarm.pending, (state) => {
+        state.addingFarm = true;
+        state.farmsError = null;
+      })
+      .addCase(addFarm.fulfilled, (state, action) => {
+        state.addingFarm = false;
+        state.farmsLoaded = true;
+        state.farms = action.payload.farms;
+        state.farmsError = null;
+      })
+      .addCase(addFarm.rejected, (state) => {
+        state.addingFarm = false;
+      })
+      // fetchFarmingDetails
+      .addCase(fetchFarmingDetails.pending, (state) => {
+        state.farmingDetailsLoading = true;
+        state.farmingDetailsError = null;
+      })
+      .addCase(fetchFarmingDetails.fulfilled, (state, action) => {
+        state.farmingDetailsLoading = false;
+        state.farmingDetailsLoaded = true;
+        state.farmingDetailsError = null;
+        if (state.user) {
+          const nextUser: UserProfile = {
+            ...state.user,
+            farmingDetails: action.payload,
+            registeredParcelsCount:
+              action.payload.length || state.user.registeredParcelsCount,
+          };
+          const firstCrop = action.payload[0];
+          if ((!nextUser.cropId || nextUser.cropId <= 0) && firstCrop) {
+            nextUser.cropId = firstCrop.crop_id;
+            nextUser.primaryCrop =
+              firstCrop.crop_name ||
+              state.crops.find((c) => c.id === firstCrop.crop_id)?.label ||
+              nextUser.primaryCrop;
+            nextUser.farmingDetailsId = firstCrop.id;
+          }
+          state.user = nextUser;
+          if (state.token) {
+            saveAuthStorage(state.token, nextUser);
+          }
+        }
+      })
+      .addCase(fetchFarmingDetails.rejected, (state, action) => {
+        state.farmingDetailsLoading = false;
+        if (!action.meta.condition) {
+          state.farmingDetailsError = action.payload || 'Failed to load crop details.';
+        }
+      })
       // addFarmingDetail
       .addCase(addFarmingDetail.pending, (state) => {
         state.addingFarmingDetail = true;
@@ -1847,6 +2177,7 @@ const authSlice = createSlice({
       .addCase(addFarmingDetail.fulfilled, (state, action) => {
         state.addingFarmingDetail = false;
         state.profileLoaded = true;
+        state.farmingDetailsLoaded = true;
         state.user = action.payload.user;
       })
       .addCase(addFarmingDetail.rejected, (state) => {
@@ -1881,6 +2212,38 @@ export const selectCropOptionsUi = createSelector(
     cropsLoading,
     cropsLoaded,
     cropsError,
+  })
+);
+
+export const selectFarmsUi = createSelector(
+  [
+    (state: { auth: AuthState }) => state.auth.farms,
+    (state: { auth: AuthState }) => state.auth.farmsLoading,
+    (state: { auth: AuthState }) => state.auth.farmsLoaded,
+    (state: { auth: AuthState }) => state.auth.addingFarm,
+    (state: { auth: AuthState }) => state.auth.farmsError,
+    (state: { auth: AuthState }) => state.auth.farmingDetailsLoading,
+    (state: { auth: AuthState }) => state.auth.farmingDetailsLoaded,
+    (state: { auth: AuthState }) => state.auth.farmingDetailsError,
+  ],
+  (
+    farms,
+    farmsLoading,
+    farmsLoaded,
+    addingFarm,
+    farmsError,
+    farmingDetailsLoading,
+    farmingDetailsLoaded,
+    farmingDetailsError
+  ) => ({
+    farms,
+    farmsLoading,
+    farmsLoaded,
+    addingFarm,
+    farmsError,
+    farmingDetailsLoading,
+    farmingDetailsLoaded,
+    farmingDetailsError,
   })
 );
 
