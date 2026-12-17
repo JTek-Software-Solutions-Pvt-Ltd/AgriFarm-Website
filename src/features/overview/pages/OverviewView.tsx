@@ -20,6 +20,7 @@ import {
   selectAuthToken,
   selectAuthUser,
   selectCropOptionsUi,
+  selectFarmsUi,
   selectIsAuthenticated,
   selectProfileUi,
 } from '../../auth';
@@ -492,6 +493,7 @@ export const OverviewView: React.FC<OverviewViewProps> = memo(({
   const user = useAppSelector(selectAuthUser);
   const token = useAppSelector(selectAuthToken);
   const { profileLoaded, profileError } = useAppSelector(selectProfileUi);
+  const { farmingDetailsLoaded, farmingDetailsError } = useAppSelector(selectFarmsUi);
   const { crops: cropOptions, cropsLoading, cropsLoaded, cropsError } =
     useAppSelector(selectCropOptionsUi);
   const { location, current, forecast, hourly, loading } = useAppSelector(selectWeatherUi);
@@ -638,7 +640,10 @@ export const OverviewView: React.FC<OverviewViewProps> = memo(({
     stateId: resolvedStateId,
     districtId: resolvedDistrictId,
     enabled: selectedCropId > 0,
-    waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
+    waitingForDeps:
+      resolvingLocationIds ||
+      (isAuthenticated &&
+        (resolvedAuthUserId === null || (!profileLoaded && !profileError))),
   });
 
   const bestMandi = useMemo(() => {
@@ -895,7 +900,11 @@ export const OverviewView: React.FC<OverviewViewProps> = memo(({
 
   const waitingForRecommendDeps =
     resolvingLocationIds ||
-    (isAuthenticated && (resolvedAuthUserId === null || (!profileLoaded && !profileError)));
+    (advisoryLoading && !advisory) ||
+    (isAuthenticated &&
+      (resolvedAuthUserId === null ||
+        (!profileLoaded && !profileError) ||
+        (!farmingDetailsLoaded && !farmingDetailsError)));
 
   const {
     data: recommendData,

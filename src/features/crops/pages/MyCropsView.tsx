@@ -9,9 +9,11 @@ import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import { setAddFarmModalOpen } from '../../../app/store/uiSlice';
 import {
+  AddFarmModal,
   computeFarmCropAllocation,
   computeFarmHoldingSync,
   decodeJwtPayload,
+  deleteFarmingDetail,
   fetchCropList,
   fetchFarmingDetails,
   fetchFarms,
@@ -56,12 +58,15 @@ import {
   Check,
   CheckCircle2,
   Layers,
+  Loader2,
   LogIn,
   MapPin,
+  Pencil,
   Plus,
   RefreshCw,
   Sparkles,
   Sprout,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 
@@ -84,7 +89,8 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
   const token = useAppSelector(selectAuthToken);
-  const { profileLoaded, profileError } = useAppSelector(selectProfileUi);
+  const { profileLoaded, profileError, deletingFarmingDetailId, updatingFarmingDetailId } =
+    useAppSelector(selectProfileUi);
   const { crops: cropOptions, cropsLoaded, cropsLoading, cropsError } =
     useAppSelector(selectCropOptionsUi);
   const {
@@ -177,6 +183,29 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
   );
 
   const [selectedFarmFilterId, setSelectedFarmFilterId] = useState<number | null>(null);
+  const [editingCrop, setEditingCrop] = useState<FarmingDetailRecord | null>(null);
+  const [confirmDeleteCropId, setConfirmDeleteCropId] = useState<number | null>(null);
+  const [cropActionError, setCropActionError] = useState<string | null>(null);
+
+  const handleConfirmDeleteCrop = useCallback(
+    async (cropDetailId: number) => {
+      if (deletingFarmingDetailId !== null || updatingFarmingDetailId !== null) return;
+      setCropActionError(null);
+      try {
+        await dispatch(deleteFarmingDetail(cropDetailId)).unwrap();
+        setConfirmDeleteCropId(null);
+      } catch (err) {
+        setCropActionError(
+          typeof err === 'string' && err
+            ? err
+            : err instanceof Error && err.message
+              ? err.message
+              : 'Unable to delete crop.'
+        );
+      }
+    },
+    [deletingFarmingDetailId, dispatch, updatingFarmingDetailId]
+  );
 
   useEffect(() => {
     if (selectedFarmFilterId !== null && !farms.some((f) => f.farm_id === selectedFarmFilterId)) {
@@ -300,7 +329,10 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
     stateId: resolvedStateId,
     districtId: resolvedDistrictId,
     enabled: selectedCropId > 0,
-    waitingForDeps: resolvingLocationIds || (isAuthenticated && resolvedAuthUserId === null),
+    waitingForDeps:
+      resolvingLocationIds ||
+      (isAuthenticated &&
+        (resolvedAuthUserId === null || (!profileLoaded && !profileError))),
   });
 
   const topMandi = nearestMandis[0] ?? null;
@@ -347,7 +379,11 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
 
   const waitingForRecommendDeps =
     resolvingLocationIds ||
-    (isAuthenticated && (resolvedAuthUserId === null || (!profileLoaded && !profileError)));
+    (advisoryLoading && !advisory) ||
+    (isAuthenticated &&
+      (resolvedAuthUserId === null ||
+        (!profileLoaded && !profileError) ||
+        (!farmingDetailsLoaded && !farmingDetailsError)));
 
   const {
     data: recommendData,
@@ -627,6 +663,15 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
             </div>
           )}
 
+          {cropActionError && (
+            <div
+              role="alert"
+              className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700"
+            >
+              {cropActionError}
+            </div>
+          )}
+
           {farmingDetailsLoading && farmingPlots.length === 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 animate-pulse">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -637,6 +682,10 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
               {filteredFarmingPlots.map((plot, idx) => {
                 const isSelected = activeFarmPlot?.id === plot.id;
+                const isConfirmingDelete = confirmDeleteCropId === plot.id;
+                const isDeletingThis = deletingFarmingDetailId === plot.id;
+                const busy =
+                  deletingFarmingDetailId !== null || updatingFarmingDetailId !== null;
                 const plotCropName =
                   plot.crop_name ||
                   cropOptions.find((c) => c.id === plot.crop_id)?.label ||
@@ -653,9 +702,12 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
                   plot.irrigation_method,
                   plot.sowing_method,
                   plot.water_source,
+                  plot.season ? `${plot.season.charAt(0).toUpperCase()}${plot.season.slice(1)}` : '',
+                  plot.agriculture_year,
+                  plot.crop_category,
                 ]
                   .filter(Boolean)
-                  .slice(0, 3)
+                  .slice(0, 4)
                   .join(' · ');
                 const plotDates =
                   plot.cultivation_start_date || plot.expected_harvest_date
@@ -674,23 +726,72 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
                     .filter(Boolean)
                     .join(', ') || (plot.pincode ? `Pincode ${plot.pincode}` : '');
                 return (
-                  <button
+                  <div
                     key={`mycrops-plot-${plot.id}`}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => handleSelectFarmPlot(plot)}
-                    className={`text-left px-3 py-2 rounded-xl border transition cursor-pointer space-y-1 ${
-                      isSelected
-                        ? 'bg-[#f1f8f3] border-[#175638] shadow-xs'
-                        : 'bg-[#f8faf7] hover:bg-white border-[#e2ece3]'
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSelectFarmPlot(plot);
+                      }
+                    }}
+                    className={`text-left px-3 py-2.5 rounded-xl border transition cursor-pointer space-y-1.5 ${
+                      isConfirmingDelete
+                        ? 'bg-red-50/40 border-red-300'
+                        : isSelected
+                          ? 'bg-[#f1f8f3] border-[#175638] shadow-xs'
+                          : 'bg-[#f8faf7] hover:bg-white border-[#e2ece3]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-xs font-bold text-[#14382d] truncate">
-                        {plotCropName}
-                      </span>
-                      <span className="text-[11px] font-bold text-[#175638] shrink-0 tabular-nums">
-                        {plotHolding || `#${idx + 1}`}
-                      </span>
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="min-w-0 flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-[#14382d] truncate">
+                          {plotCropName}
+                        </span>
+                        {plot.primary_crop === 1 && (
+                          <span className="text-[10px] font-bold text-[#175638] bg-[#e6f3ea] border border-[#c3dfc9] px-1.5 py-0.5 rounded-md shrink-0">
+                            Primary
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[11px] font-bold text-[#175638] tabular-nums mr-0.5">
+                          {plotHolding || `#${idx + 1}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteCropId(null);
+                            setCropActionError(null);
+                            setEditingCrop(plot);
+                          }}
+                          disabled={busy}
+                          aria-label={`Edit ${plotCropName}`}
+                          title="Edit crop"
+                          className="p-1 rounded-md border border-[#d5e7db] bg-white hover:bg-[#edf5ee] disabled:opacity-50 text-[#113e2e] transition cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCropActionError(null);
+                            setConfirmDeleteCropId((prev) =>
+                              prev === plot.id ? null : plot.id
+                            );
+                          }}
+                          disabled={busy}
+                          aria-label={`Delete ${plotCropName}`}
+                          title="Delete crop"
+                          className="p-1 rounded-md border border-red-200 bg-white hover:bg-red-50 disabled:opacity-50 text-red-600 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
 
                     {plotFarmName && (
@@ -716,7 +817,35 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
                         <span className="truncate">{plotLocation}</span>
                       </div>
                     )}
-                  </button>
+
+                    {isConfirmingDelete && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="pt-1.5 border-t border-red-200 flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="font-medium text-red-800">Delete crop?</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteCropId(null)}
+                            disabled={isDeletingThis}
+                            className="px-2 py-0.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmDeleteCrop(plot.id)}
+                            disabled={isDeletingThis}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-semibold cursor-pointer"
+                          >
+                            {isDeletingThis && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
+                            <span>{isDeletingThis ? 'Deleting...' : 'Delete'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -1202,6 +1331,12 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
         onRefetch={refetchRecommendations}
         onNavigateTab={setActiveTab}
         onOpenAiChat={onOpenAiChat}
+      />
+
+      <AddFarmModal
+        isOpen={Boolean(editingCrop)}
+        editingCrop={editingCrop}
+        onClose={() => setEditingCrop(null)}
       />
     </div>
   );

@@ -12,6 +12,8 @@ export {
   addFarmingDetail,
   clearAuthMessages,
   closeAuthModal,
+  deleteFarm,
+  deleteFarmingDetail,
   fetchCropList,
   fetchFarmingDetails,
   fetchFarms,
@@ -30,6 +32,8 @@ export {
   sendOtp,
   setAuthStep,
   syncProfileWithLocation,
+  updateFarm,
+  updateFarmingDetail,
   updateUserProfile,
   verifyOtp,
 } from './store/authSlice';

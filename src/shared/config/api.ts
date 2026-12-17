@@ -12,7 +12,7 @@ export const BACKEND_ORIGIN = (
 
 /**
  * Defaults to same-origin relative URLs ('') so browser requests go through the Express/Vite proxy
- * without triggering cross-origin OPTIONS CORS preflight double-requests on every API call.
+ * without triggering cross-origin 204 OPTIONS CORS preflight double-entries on every API call.
  */
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 

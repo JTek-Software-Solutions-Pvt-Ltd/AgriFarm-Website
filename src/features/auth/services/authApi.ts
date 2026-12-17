@@ -23,8 +23,16 @@ export const AUTH_ENDPOINTS = {
   CROP_LIST: '/api/crop/cropList',
   FARM_LIST: '/api/crop/farmList',
   ADD_FARM: '/api/crop/addFarm',
+  UPDATE_FARM: (farmId: string | number) =>
+    `/api/crop/updateFarm/${encodeURIComponent(String(farmId))}`,
+  DELETE_FARM: (farmId: string | number) =>
+    `/api/crop/deleteFarm/${encodeURIComponent(String(farmId))}`,
   FARMING_DETAILS: '/api/crop/farmingDetails',
   ADD_FARMING_CROP_DETAILS: '/api/crop/addFarmingCropDetails',
+  UPDATE_FARMING_CROP_DETAILS: (id: string | number) =>
+    `/api/crop/updateFarmingCropDetails/${encodeURIComponent(String(id))}`,
+  DELETE_FARMING_CROP_DETAILS: (id: string | number) =>
+    `/api/crop/deleteFarmingCropDetails/${encodeURIComponent(String(id))}`,
   GET_PROFILE: (userId: string | number) =>
     `/api/auth/profile/${encodeURIComponent(String(userId))}`,
   UPDATE_PROFILE: (userId: string | number) =>
@@ -573,6 +581,18 @@ export function normalizeFarmingDetailRecord(raw: any): FarmingDetailRecord | nu
   );
   const pincode = toText(raw.pincode ?? raw.pin_code ?? raw.postal_code);
 
+  const agricultureYear = toText(raw.agriculture_year ?? raw.agricultureYear);
+  const season = toText(raw.season);
+  const cropCategory = toText(raw.crop_category ?? raw.cropCategory);
+  const primaryCropRaw = raw.primary_crop ?? raw.primaryCrop;
+  const primaryCropFlag =
+    primaryCropRaw !== null &&
+    primaryCropRaw !== undefined &&
+    primaryCropRaw !== '' &&
+    Number.isFinite(Number(primaryCropRaw))
+      ? Math.trunc(Number(primaryCropRaw))
+      : undefined;
+
   return {
     id: Math.trunc(idNum),
     ...(farmId ? { farm_id: farmId } : {}),
@@ -588,6 +608,10 @@ export function normalizeFarmingDetailRecord(raw: any): FarmingDetailRecord | nu
     soil_type: toText(raw.soil_type),
     sowing_method: toText(raw.sowing_method),
     water_source: toText(raw.water_source),
+    ...(agricultureYear ? { agriculture_year: agricultureYear } : {}),
+    ...(season ? { season } : {}),
+    ...(primaryCropFlag !== undefined ? { primary_crop: primaryCropFlag } : {}),
+    ...(cropCategory ? { crop_category: cropCategory } : {}),
     ...(stateId ? { state_id: stateId } : {}),
     ...(stateName ? { state_name: stateName } : {}),
     ...(districtId ? { district_id: districtId } : {}),

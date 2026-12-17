@@ -72,10 +72,21 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
   }) => {
     const [statesList, setStatesList] = useState<LocationStateItem[]>([]);
     const [statesLoading, setStatesLoading] = useState(false);
-    const [districtsList, setDistrictsList] = useState<LocationDistrictItem[]>([]);
+    const [districtsState, setDistrictsState] = useState<{
+      stateId?: number;
+      items: LocationDistrictItem[];
+    }>({ items: [] });
     const [districtsLoading, setDistrictsLoading] = useState(false);
-    const [villagesList, setVillagesList] = useState<LocationVillageItem[]>([]);
+    const [villagesState, setVillagesState] = useState<{
+      stateId?: number;
+      districtId?: number;
+      pincode?: string;
+      items: LocationVillageItem[];
+    }>({ items: [] });
     const [villagesLoading, setVillagesLoading] = useState(false);
+
+    const districtsList = districtsState.items;
+    const villagesList = villagesState.items;
 
     // Fetch live States list (India country_id = 1)
     useEffect(() => {
@@ -103,38 +114,54 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
     // Auto-resolve stateId from stateName if ID is not yet set
     useEffect(() => {
       if (statesList.length === 0) return;
-      if (value.stateId && statesList.some((s) => s.id === value.stateId)) {
+      if (value.stateId) {
         const matched = statesList.find((s) => s.id === value.stateId);
-        if (matched && !value.stateName) {
-          onPatch({ stateName: matched.name });
+        if (matched) {
+          if (!value.stateName) {
+            onPatch({ stateName: matched.name });
+          }
+          return;
         }
-        return;
       }
       if (value.stateName) {
         const matched = matchLocationByName(statesList, value.stateName);
         if (matched) {
           onPatch({ stateId: matched.id, stateName: matched.name });
+          return;
         }
+      }
+      if (value.stateId) {
+        onPatch({
+          stateId: undefined,
+          stateName: '',
+          districtId: undefined,
+          districtName: '',
+          villageId: undefined,
+          villageName: '',
+        });
       }
     }, [onPatch, statesList, value.stateId, value.stateName]);
 
     // Fetch live Districts list when stateId changes
     useEffect(() => {
       if (!value.stateId) {
-        setDistrictsList([]);
+        setDistrictsState({ items: [] });
+        setDistrictsLoading(false);
         return;
       }
+      const targetStateId = value.stateId;
       const controller = new AbortController();
+      setDistrictsState({ items: [] });
       setDistrictsLoading(true);
-      fetchDistrictListApi(value.stateId, controller.signal)
+      fetchDistrictListApi(targetStateId, controller.signal)
         .then((list) => {
           if (!controller.signal.aborted) {
-            setDistrictsList(list);
+            setDistrictsState({ stateId: targetStateId, items: list });
           }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
-            setDistrictsList([]);
+            setDistrictsState({ stateId: targetStateId, items: [] });
           }
         })
         .finally(() => {
@@ -145,23 +172,49 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
       return () => controller.abort();
     }, [value.stateId]);
 
-    // Auto-resolve districtId from districtName if ID is not yet set
+    // Auto-resolve districtId from districtName or clear stale districtId not belonging to stateId
     useEffect(() => {
-      if (districtsList.length === 0) return;
-      if (value.districtId && districtsList.some((d) => d.id === value.districtId)) {
-        const matched = districtsList.find((d) => d.id === value.districtId);
-        if (matched && !value.districtName) {
-          onPatch({ districtName: matched.name });
-        }
+      if (
+        districtsLoading ||
+        !value.stateId ||
+        districtsState.stateId !== value.stateId ||
+        districtsList.length === 0
+      ) {
         return;
+      }
+      if (value.districtId) {
+        const matched = districtsList.find((d) => d.id === value.districtId);
+        if (matched) {
+          if (!value.districtName) {
+            onPatch({ districtName: matched.name });
+          }
+          return;
+        }
       }
       if (value.districtName) {
         const matched = matchLocationByName(districtsList, value.districtName);
         if (matched) {
           onPatch({ districtId: matched.id, districtName: matched.name });
+          return;
         }
       }
-    }, [districtsList, onPatch, value.districtId, value.districtName]);
+      if (value.districtId) {
+        onPatch({
+          districtId: undefined,
+          districtName: '',
+          villageId: undefined,
+          villageName: '',
+        });
+      }
+    }, [
+      districtsList,
+      districtsLoading,
+      districtsState.stateId,
+      onPatch,
+      value.districtId,
+      value.districtName,
+      value.stateId,
+    ]);
 
     const validPincode = useMemo(() => {
       const pin = value.pincode.trim();
@@ -171,27 +224,42 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
     // Fetch live Villages list when districtId or 6-digit pincode changes
     useEffect(() => {
       if (!value.districtId && !validPincode) {
-        setVillagesList([]);
+        setVillagesState({ items: [] });
+        setVillagesLoading(false);
         return;
       }
+      const targetStateId = value.stateId;
+      const targetDistrictId = value.districtId;
+      const targetPincode = validPincode;
       const controller = new AbortController();
+      setVillagesState({ items: [] });
       setVillagesLoading(true);
       fetchVillageListApi(
         {
-          stateId: value.stateId,
-          districtId: value.districtId,
-          pincode: validPincode,
+          stateId: targetStateId,
+          districtId: targetDistrictId,
+          pincode: targetPincode,
         },
         controller.signal
       )
         .then((list) => {
           if (!controller.signal.aborted) {
-            setVillagesList(list);
+            setVillagesState({
+              stateId: targetStateId,
+              districtId: targetDistrictId,
+              pincode: targetPincode,
+              items: list,
+            });
           }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
-            setVillagesList([]);
+            setVillagesState({
+              stateId: targetStateId,
+              districtId: targetDistrictId,
+              pincode: targetPincode,
+              items: [],
+            });
           }
         })
         .finally(() => {
@@ -202,9 +270,16 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
       return () => controller.abort();
     }, [validPincode, value.districtId, value.stateId]);
 
-    // Auto-resolve villageId / villageName when villagesList loads
+    // Auto-resolve villageId / villageName or clear stale villageId not belonging to the selected district
     useEffect(() => {
-      if (villagesList.length === 0) return;
+      if (
+        villagesLoading ||
+        villagesState.districtId !== value.districtId ||
+        villagesState.pincode !== validPincode ||
+        villagesList.length === 0
+      ) {
+        return;
+      }
       if (value.villageId) {
         const byId = villagesList.find((v) => v.id === value.villageId);
         if (byId) {
@@ -229,9 +304,27 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
               ? { pincode: matched.pincode }
               : {}),
           });
+          return;
         }
       }
-    }, [onPatch, value.pincode, value.villageId, value.villageName, villagesList]);
+      if (value.villageId) {
+        onPatch({
+          villageId: undefined,
+          villageName: '',
+        });
+      }
+    }, [
+      onPatch,
+      validPincode,
+      value.districtId,
+      value.pincode,
+      value.villageId,
+      value.villageName,
+      villagesList,
+      villagesLoading,
+      villagesState.districtId,
+      villagesState.pincode,
+    ]);
 
     const hasFarmerDefault = Boolean(
       defaultFarmerLocation &&

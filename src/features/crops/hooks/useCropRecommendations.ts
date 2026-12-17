@@ -45,6 +45,8 @@ export function useCropRecommendations({
   );
   const [refreshTick, setRefreshTick] = useState<number>(0);
   const lastForceTickRef = useRef<number>(0);
+  const autoFetchedContextRef = useRef<string | null>(null);
+  const latestPayloadRef = useRef<string>('');
 
   const effectiveInput = useMemo<CropRecommendRequest>(
     () => ({
@@ -57,6 +59,25 @@ export function useCropRecommendations({
   const stablePayloadKey = useMemo(
     () => JSON.stringify(buildCropRecommendPayload(effectiveInput)),
     [effectiveInput]
+  );
+  latestPayloadRef.current = stablePayloadKey;
+
+  const autoContextKey = useMemo(
+    () =>
+      JSON.stringify({
+        user_id: effectiveInput.user_id ?? null,
+        location: effectiveInput.location ?? '',
+        state: effectiveInput.state ?? '',
+        district: effectiveInput.district ?? '',
+        language: effectiveInput.language ?? 'en',
+      }),
+    [
+      effectiveInput.district,
+      effectiveInput.language,
+      effectiveInput.location,
+      effectiveInput.state,
+      effectiveInput.user_id,
+    ]
   );
 
   const refetch = useCallback(() => {
@@ -78,16 +99,21 @@ export function useCropRecommendations({
       return;
     }
 
-    let cancelled = false;
     const force = refreshTick > lastForceTickRef.current;
+    if (!force && autoFetchedContextRef.current === autoContextKey) {
+      return;
+    }
+
+    let cancelled = false;
     if (force) {
       lastForceTickRef.current = refreshTick;
     }
+    autoFetchedContextRef.current = autoContextKey;
 
     setLoading(true);
     setError(null);
 
-    const parsedInput = JSON.parse(stablePayloadKey) as CropRecommendRequest;
+    const parsedInput = JSON.parse(latestPayloadRef.current) as CropRecommendRequest;
     fetchCropRecommendationsApi(parsedInput, { force })
       .then((res) => {
         if (cancelled) return;
@@ -95,6 +121,7 @@ export function useCropRecommendations({
       })
       .catch((err) => {
         if (cancelled) return;
+        autoFetchedContextRef.current = null;
         setError(
           err instanceof Error && err.message
             ? err.message
@@ -108,7 +135,7 @@ export function useCropRecommendations({
     return () => {
       cancelled = true;
     };
-  }, [enabled, waitingForDeps, stablePayloadKey, refreshTick]);
+  }, [enabled, waitingForDeps, autoContextKey, refreshTick]);
 
   return {
     data,

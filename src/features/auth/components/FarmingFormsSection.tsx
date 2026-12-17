@@ -20,6 +20,7 @@ export const IRRIGATION_METHOD_OPTIONS = [
 
 export const SOIL_TYPE_OPTIONS = [
   'Alluvial',
+  'Black Soil',
   'Black Cotton',
   'Red',
   'Loamy',
@@ -29,6 +30,7 @@ export const SOIL_TYPE_OPTIONS = [
 ] as const;
 
 export const SOWING_METHOD_OPTIONS = [
+  'Direct Sowing',
   'Direct seeding',
   'Transplanting',
   'Broadcasting',
@@ -43,4 +45,19 @@ export const WATER_SOURCE_OPTIONS = [
   'River / Lift',
   'Rainfed',
   'Tank / Pond',
+] as const;
+
+export const SEASON_OPTIONS = [
+  'kharif',
+  'rabi',
+] as const;
+
+export const CROP_CATEGORY_OPTIONS = [
+  'Food Grain',
+  'Vegetables',
+  'Fruits',
+  'Oilseeds',
+  'Pulses',
+  'Spices',
+  'Commercial / Cash Crop',
 ] as const;

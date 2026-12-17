@@ -23,6 +23,7 @@ import {
   LocationDistrictItem,
   LocationStateItem,
   LocationVillageItem,
+  UpdateFarmPayload,
   UpdateProfileRequestPayload,
   UserProfile,
 } from '../../../shared/types';
@@ -44,6 +45,7 @@ import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import { selectPreviousTab, setActiveTab } from '../../../app/store/uiSlice';
 import {
   addFarm,
+  deleteFarm,
   fetchCropList,
   fetchFarmingDetails,
   fetchFarms,
@@ -56,6 +58,7 @@ import {
   selectIsAuthenticated,
   selectProfileUi,
   syncProfileWithLocation,
+  updateFarm,
 } from '../store/authSlice';
 import { ProfileFarmsSection } from '../components/ProfileFarmsSection';
 import {
@@ -126,13 +129,30 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   const user = useAppSelector(selectAuthUser);
   const previousTab = useAppSelector(selectPreviousTab);
   const { crops, cropsLoading, cropsLoaded, cropsError } = useAppSelector(selectCropOptionsUi);
-  const { farms, farmsLoading, farmsLoaded, addingFarm, farmsError } =
-    useAppSelector(selectFarmsUi);
+  const {
+    farms,
+    farmsLoading,
+    farmsLoaded,
+    addingFarm,
+    updatingFarmId,
+    deletingFarmId,
+    farmsError,
+  } = useAppSelector(selectFarmsUi);
   const { profileLoading, profileLoaded, profileUpdating, profileError } =
     useAppSelector(selectProfileUi);
 
   const handleAddFarm = useCallback(
     (payload: AddFarmPayload) => dispatch(addFarm(payload)).unwrap(),
+    [dispatch]
+  );
+
+  const handleUpdateFarm = useCallback(
+    (payload: UpdateFarmPayload) => dispatch(updateFarm(payload)).unwrap(),
+    [dispatch]
+  );
+
+  const handleDeleteFarm = useCallback(
+    (farmId: number) => dispatch(deleteFarm(farmId)).unwrap(),
     [dispatch]
   );
 
@@ -1439,15 +1459,20 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         </div>
       </form>
 
-      {/* Registered Farms (GET /api/crop/farmList & POST /api/crop/addFarm) */}
+      {/* Registered Farms (GET /api/crop/farmList, POST /addFarm, PUT /updateFarm, DELETE /deleteFarm) */}
       <ProfileFarmsSection
         farms={farms}
+        farmingDetails={user.farmingDetails}
         farmsLoading={farmsLoading}
         addingFarm={addingFarm}
+        updatingFarmId={updatingFarmId}
+        deletingFarmId={deletingFarmId}
         farmsError={farmsError}
         savedProfileHolding={user.holding || ''}
         draftProfileHolding={form.farmHolding}
         onAddFarm={handleAddFarm}
+        onUpdateFarm={handleUpdateFarm}
+        onDeleteFarm={handleDeleteFarm}
         onRefreshFarms={handleRefreshFarms}
       />
     </div>
