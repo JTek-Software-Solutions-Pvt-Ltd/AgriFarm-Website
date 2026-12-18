@@ -4,11 +4,28 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Calendar, Plus } from 'lucide-react';
-import { CalendarTask } from '../../../shared/types';
+import { Calendar, Loader2, Plus, X } from 'lucide-react';
+import { CalendarTask, CalendarTaskPriority } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
-import { useAppSelector } from '../../../app/store/hooks';
-import { selectAuthUser, selectCropOptionsUi, selectIsAuthenticated } from '../../auth';
+import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
+import { setAddFarmModalOpen } from '../../../app/store/uiSlice';
+import {
+  fetchCropList,
+  fetchFarms,
+  selectAuthUser,
+  selectCropOptionsUi,
+  selectFarmsUi,
+  selectIsAuthenticated,
+} from '../../auth';
+import {
+  CALENDAR_CATEGORY_OPTIONS,
+  CALENDAR_PRIORITY_OPTIONS,
+} from '../services/cropCalendarApi';
+import {
+  clearCropCalendarErrors,
+  createCalendarTask,
+  selectCropCalendarUi,
+} from '../store/cropCalendarSlice';
 import {
   formatTime24To12,
   getLocalCurrentTimeHHMM,
@@ -26,7 +43,7 @@ interface CustomTaskModalProps {
 
 function getDefaultScheduleValues(now: Date = new Date()): {
   date: string;
-  fromTime: string;
+  dueTime: string;
   toTime: string;
 } {
   const hour = now.getHours();
@@ -35,7 +52,7 @@ function getDefaultScheduleValues(now: Date = new Date()): {
     const endH = Math.min(23, startH + 1);
     return {
       date: getLocalTodayIso(now),
-      fromTime: `${String(startH).padStart(2, '0')}:00`,
+      dueTime: `${String(startH).padStart(2, '0')}:00`,
       toTime: `${String(endH).padStart(2, '0')}:00`,
     };
   }
@@ -43,8 +60,8 @@ function getDefaultScheduleValues(now: Date = new Date()): {
   tomorrow.setDate(tomorrow.getDate() + 1);
   return {
     date: toIsoDateKey(tomorrow),
-    fromTime: '08:00',
-    toTime: '09:00',
+    dueTime: '09:00',
+    toTime: '10:00',
   };
 }
 
@@ -67,36 +84,133 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
   onTaskCreated,
 }) => {
   const { t } = useTranslation();
+  const dispatch = useAppDispatch();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
-  const { crops: cropOptions } = useAppSelector(selectCropOptionsUi);
+  const {
+    crops: cropOptions,
+    cropsLoaded,
+    cropsLoading,
+    cropsError,
+  } = useAppSelector(selectCropOptionsUi);
+  const {
+    farms,
+    farmsLoaded,
+    farmsLoading,
+    farmsError,
+  } = useAppSelector(selectFarmsUi);
+  const { adding, addError } = useAppSelector(selectCropCalendarUi);
 
-  const primaryCropName = useMemo(() => {
-    if (!isAuthenticated || !user?.cropId) return null;
-    return cropOptions.find((c) => c.id === user.cropId)?.label ?? null;
-  }, [cropOptions, isAuthenticated, user?.cropId]);
+  const farmingDetails = useMemo(
+    () => (isAuthenticated && Array.isArray(user?.farmingDetails) ? user.farmingDetails : []),
+    [isAuthenticated, user?.farmingDetails]
+  );
 
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<'fertilizer' | 'pest' | 'irrigation' | 'harvest' | 'general'>('fertilizer');
-  const [field, setField] = useState(() =>
-    primaryCropName
-      ? `Primary Parcel (${primaryCropName})`
-      : 'Field 1 (Basmati Rice - 5.0 Acres)'
-  );
+  const [category, setCategory] = useState<string>('monitoring');
+  const [priority, setPriority] = useState<CalendarTaskPriority>('normal');
+  const [selectedFarmId, setSelectedFarmId] = useState<number>(0);
+  const [selectedCropId, setSelectedCropId] = useState<number>(0);
+  const [field, setField] = useState('Field 1 (Basmati Rice - 5.0 Acres)');
   const [taskDate, setTaskDate] = useState(() => getDefaultScheduleValues().date);
-  const [fromTime, setFromTime] = useState(() => getDefaultScheduleValues().fromTime);
+  const [dueTime, setDueTime] = useState(() => getDefaultScheduleValues().dueTime);
   const [toTime, setToTime] = useState(() => getDefaultScheduleValues().toTime);
+  const [reminderDate, setReminderDate] = useState(() => getDefaultScheduleValues().date);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [description, setDescription] = useState('');
 
   useEffect(() => {
+    if (!isOpen || !isAuthenticated) return;
+    if (!farmsLoaded && !farmsLoading && !farmsError) {
+      dispatch(fetchFarms());
+    }
+    if (!cropsLoaded && !cropsLoading && !cropsError) {
+      dispatch(fetchCropList());
+    }
+  }, [
+    cropsError,
+    cropsLoaded,
+    cropsLoading,
+    dispatch,
+    farmsError,
+    farmsLoaded,
+    farmsLoading,
+    isAuthenticated,
+    isOpen,
+  ]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const defaults = getDefaultScheduleValues();
+    setTitle('');
+    setCategory(isAuthenticated ? 'monitoring' : 'fertilizer');
+    setPriority('normal');
     setTaskDate(defaults.date);
-    setFromTime(defaults.fromTime);
+    setDueTime(defaults.dueTime);
     setToTime(defaults.toTime);
+    setReminderDate(defaults.date);
+    setDescription('');
     setScheduleError(null);
-  }, [isOpen]);
+    dispatch(clearCropCalendarErrors());
+
+    if (isAuthenticated) {
+      const initialFarmId = farms[0]?.farm_id ?? 0;
+      setSelectedFarmId(initialFarmId);
+      const farmCrop = farmingDetails.find((d) => d.farm_id === initialFarmId)?.crop_id;
+      const initialCropId = farmCrop || user?.cropId || cropOptions[0]?.id || 0;
+      setSelectedCropId(initialCropId);
+    }
+  }, [isOpen, isAuthenticated, dispatch]);
+
+  // Keep selectedFarmId / selectedCropId populated when farms/crops finish loading while modal is open
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated) return;
+    if (selectedFarmId === 0 && farms.length > 0) {
+      const nextFarmId = farms[0].farm_id;
+      setSelectedFarmId(nextFarmId);
+      if (selectedCropId === 0) {
+        const farmCrop = farmingDetails.find((d) => d.farm_id === nextFarmId)?.crop_id;
+        setSelectedCropId(farmCrop || user?.cropId || cropOptions[0]?.id || 0);
+      }
+    } else if (selectedCropId === 0) {
+      const farmCrop = farmingDetails.find((d) => d.farm_id === selectedFarmId)?.crop_id;
+      const fallbackCropId = farmCrop || user?.cropId || cropOptions[0]?.id || 0;
+      if (fallbackCropId > 0) {
+        setSelectedCropId(fallbackCropId);
+      }
+    }
+  }, [
+    cropOptions,
+    farmingDetails,
+    farms,
+    isAuthenticated,
+    isOpen,
+    selectedCropId,
+    selectedFarmId,
+    user?.cropId,
+  ]);
+
+  const farmCropList = useMemo(() => {
+    if (!selectedFarmId) return [];
+    const seen = new Set<number>();
+    const list: Array<{ id: number; label: string; isPrimary: boolean }> = [];
+    for (const detail of farmingDetails) {
+      if (detail.farm_id === selectedFarmId && detail.crop_id > 0 && !seen.has(detail.crop_id)) {
+        seen.add(detail.crop_id);
+        list.push({
+          id: detail.crop_id,
+          label: detail.crop_name || `Crop #${detail.crop_id}`,
+          isPrimary: detail.primary_crop === 1,
+        });
+      }
+    }
+    return list;
+  }, [farmingDetails, selectedFarmId]);
+
+  const otherCropList = useMemo(() => {
+    const farmCropIds = new Set(farmCropList.map((c) => c.id));
+    return cropOptions.filter((c) => !farmCropIds.has(c.id));
+  }, [cropOptions, farmCropList]);
 
   if (!isOpen) return null;
 
@@ -106,46 +220,61 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
   const isTodaySelected = taskDate === todayIso;
   const minFromTime = isTodaySelected ? nowHHMM : undefined;
   const minToTime = isTodaySelected
-    ? fromTime && fromTime >= nowHHMM
-      ? fromTime
+    ? dueTime && dueTime >= nowHHMM
+      ? dueTime
       : nowHHMM
-    : fromTime || undefined;
+    : dueTime || undefined;
+
+  const handleFarmChange = (nextFarmId: number) => {
+    setSelectedFarmId(nextFarmId);
+    setScheduleError(null);
+    const matchingCrop = farmingDetails.find((d) => d.farm_id === nextFarmId);
+    if (matchingCrop && matchingCrop.crop_id > 0) {
+      setSelectedCropId(matchingCrop.crop_id);
+    }
+  };
 
   const handleDateChange = (nextDate: string) => {
     setScheduleError(null);
     if (!nextDate) {
-      setScheduleError('Please select a valid date.');
+      setScheduleError('Please select a valid due date.');
       return;
     }
     if (nextDate < todayIso) {
-      setScheduleError('Task date must be today or a future date.');
+      setScheduleError('Due date must be today or a future date.');
       return;
     }
     setTaskDate(nextDate);
+    if (!reminderDate || reminderDate > nextDate) {
+      setReminderDate(nextDate);
+    }
     if (nextDate === todayIso) {
       const currentNow = getLocalCurrentTimeHHMM();
-      let adjustedFrom = fromTime;
+      let adjustedFrom = dueTime;
       if (!adjustedFrom || adjustedFrom < currentNow) {
         adjustedFrom = currentNow;
-        setFromTime(adjustedFrom);
+        setDueTime(adjustedFrom);
       }
-      if (toTime && toTime < adjustedFrom) {
+      if (!isAuthenticated && toTime && toTime < adjustedFrom) {
         setToTime(adjustedFrom);
       }
     }
   };
 
-  const handleFromTimeChange = (nextFrom: string) => {
+  const handleDueTimeChange = (nextTime: string) => {
     setScheduleError(null);
-    if (!nextFrom) return;
-    const currentNow = getLocalCurrentTimeHHMM();
-    if (taskDate === todayIso && nextFrom < currentNow) {
-      setScheduleError('From time must be the current time or a future time.');
+    if (!nextTime) {
+      setDueTime('');
       return;
     }
-    setFromTime(nextFrom);
-    if (toTime && toTime < nextFrom) {
-      setToTime(nextFrom);
+    const currentNow = getLocalCurrentTimeHHMM();
+    if (taskDate === todayIso && nextTime < currentNow) {
+      setScheduleError('Due time must be the current time or a future time.');
+      return;
+    }
+    setDueTime(nextTime);
+    if (!isAuthenticated && toTime && toTime < nextTime) {
+      setToTime(nextTime);
     }
   };
 
@@ -160,20 +289,99 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
       setScheduleError('To time must be the current time or a future time.');
       return;
     }
-    if (fromTime && nextTo < fromTime) {
+    if (dueTime && nextTo < dueTime) {
       setScheduleError('To time cannot be earlier than From time.');
       return;
     }
     setToTime(nextTo);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
+  const handleReminderDateChange = (nextReminder: string) => {
+    setScheduleError(null);
+    if (!nextReminder) {
+      setReminderDate('');
+      return;
+    }
+    if (nextReminder < todayIso) {
+      setScheduleError('Reminder date must be today or a future date.');
+      return;
+    }
+    if (taskDate && nextReminder > taskDate) {
+      setScheduleError('Reminder date cannot be after the due date.');
+      return;
+    }
+    setReminderDate(nextReminder);
+  };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (adding) return;
+
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      setScheduleError('Please enter a task title.');
+      return;
+    }
+
+    if (isAuthenticated) {
+      if (!selectedFarmId || selectedFarmId <= 0) {
+        setScheduleError('Please select a registered farm before adding a task.');
+        return;
+      }
+      if (!selectedCropId || selectedCropId <= 0) {
+        setScheduleError('Please select a crop for this task.');
+        return;
+      }
+
+      const validationErr = validateScheduledDateTimeRange({
+        date: taskDate,
+        fromTime: dueTime,
+        now: new Date(),
+      });
+      if (validationErr) {
+        setScheduleError(validationErr);
+        return;
+      }
+
+      if (reminderDate && reminderDate > taskDate) {
+        setScheduleError('Reminder date cannot be after the due date.');
+        return;
+      }
+
+      setScheduleError(null);
+      try {
+        await dispatch(
+          createCalendarTask({
+            farmId: selectedFarmId,
+            cropId: selectedCropId,
+            title: trimmedTitle,
+            category: category.trim() || 'monitoring',
+            priority,
+            due_date: taskDate,
+            ...(dueTime ? { due_time: dueTime } : {}),
+            ...(reminderDate ? { reminder_date: reminderDate } : {}),
+          })
+        ).unwrap();
+        setTitle('');
+        setDescription('');
+        setScheduleError(null);
+        onClose();
+      } catch (err) {
+        setScheduleError(
+          typeof err === 'string' && err
+            ? err
+            : err instanceof Error && err.message
+              ? err.message
+              : 'Unable to save calendar task.'
+        );
+      }
+      return;
+    }
+
+    // Guest / unauthenticated preview fallback
     const validationErr = validateScheduledDateTimeRange({
       date: taskDate,
-      fromTime,
+      fromTime: dueTime,
       toTime,
       now: new Date(),
     });
@@ -184,24 +392,32 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
 
     const displayDate = formatScheduledDisplayDate(taskDate, todayIso);
     const formattedRange = toTime
-      ? `${formatTime24To12(fromTime)} – ${formatTime24To12(toTime)}`
-      : formatTime24To12(fromTime);
+      ? `${formatTime24To12(dueTime)} – ${formatTime24To12(toTime)}`
+      : formatTime24To12(dueTime);
+
+    const guestCategory: CalendarTask['category'] =
+      category === 'fertilizer' ||
+      category === 'pest' ||
+      category === 'irrigation' ||
+      category === 'harvest'
+        ? category
+        : 'general';
 
     const newTask: CalendarTask = {
       id: `task-custom-${Date.now()}`,
-      title: title.trim(),
+      title: trimmedTitle,
       description: description.trim() || 'Custom farm operation recorded in SiraHub.',
-      category,
+      category: guestCategory,
       categoryLabel:
-        category === 'fertilizer'
+        guestCategory === 'fertilizer'
           ? 'Fertilizer Application'
-          : category === 'pest'
-          ? 'Crop Protection'
-          : category === 'irrigation'
-          ? 'Irrigation Cycle'
-          : category === 'harvest'
-          ? 'Harvesting Operation'
-          : 'Field Operation',
+          : guestCategory === 'pest'
+            ? 'Crop Protection'
+            : guestCategory === 'irrigation'
+              ? 'Irrigation Cycle'
+              : guestCategory === 'harvest'
+                ? 'Harvesting Operation'
+                : 'Field Operation',
       field,
       timing: `${displayDate} • ${formattedRange}`,
       dueDateLabel: taskDate === todayIso ? 'Due Today' : 'Scheduled',
@@ -217,18 +433,21 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
     onClose();
   };
 
+  const displayError = scheduleError || (isAuthenticated ? addError : null);
+  const noFarmsAvailable = isAuthenticated && farmsLoaded && farms.length === 0;
+
   return (
     <div
       aria-modal="true"
       role="dialog"
-      onClick={onClose}
+      onClick={() => !adding && onClose()}
       className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-[#dce7de] overflow-hidden"
+        className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-[#dce7de] overflow-hidden max-h-[92vh] flex flex-col"
       >
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <Calendar className="w-4 h-4 text-[#113e2e]" />
             <h3 className="font-bold font-serif text-base text-[#113e2e]">
@@ -237,15 +456,32 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
           </div>
           <button
             type="button"
+            disabled={adding}
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer disabled:opacity-50"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs overflow-y-auto">
+          {noFarmsAvailable && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+              <span>Add a farm first to schedule crop calendar tasks.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  dispatch(setAddFarmModalOpen(true));
+                }}
+                className="px-2.5 py-1 rounded-lg bg-[#113e2e] text-white font-semibold whitespace-nowrap cursor-pointer"
+              >
+                + Add Farm
+              </button>
+            </div>
+          )}
+
           <div>
             <label htmlFor="task-title" className="block font-semibold text-slate-700 mb-1.5">
               Task Title *
@@ -254,138 +490,295 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
               id="task-title"
               type="text"
               required
+              maxLength={200}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Zinc Sulphate Spray"
+              placeholder="e.g. Check flower drop"
               className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm text-slate-900"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="task-category" className="block font-semibold text-slate-700 mb-1.5">
-                Category
-              </label>
-              <select
-                id="task-category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as typeof category)}
-                className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer"
-              >
-                <option value="fertilizer">Fertilizer</option>
-                <option value="pest">Crop Protection</option>
-                <option value="irrigation">Irrigation</option>
-                <option value="harvest">Harvesting</option>
-                <option value="general">General</option>
-              </select>
-            </div>
+          {isAuthenticated ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="task-farm" className="block font-semibold text-slate-700 mb-1.5">
+                    Farm *
+                  </label>
+                  <select
+                    id="task-farm"
+                    required
+                    value={selectedFarmId}
+                    disabled={farmsLoading || farms.length === 0}
+                    onChange={(e) => handleFarmChange(Number(e.target.value))}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer disabled:opacity-60"
+                  >
+                    {farms.length === 0 ? (
+                      <option value={0}>
+                        {farmsLoading ? 'Loading farms...' : 'No farms registered'}
+                      </option>
+                    ) : (
+                      farms.map((farm) => (
+                        <option key={farm.farm_id} value={farm.farm_id}>
+                          {farm.farm_name}
+                          {farm.farm_holding ? ` (${farm.farm_holding} ${farm.farm_holding_unit || 'Acre'})` : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
 
-            <div>
-              <label htmlFor="task-field" className="block font-semibold text-slate-700 mb-1.5">
-                Field
-              </label>
-              <select
-                id="task-field"
-                value={field}
-                onChange={(e) => setField(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer"
-              >
-                {primaryCropName && (
-                  <option value={`Primary Parcel (${primaryCropName})`}>
-                    Primary ({primaryCropName})
-                  </option>
-                )}
-                <option value="Field 1 (Basmati Rice - 5.0 Acres)">Field 1 (Paddy)</option>
-                <option value="Field 2 (Chilli - 3.0 Acres)">Field 2 (Chilli)</option>
-                <option value="Field 3 (Maize - 2.5 Acres)">Field 3 (Maize)</option>
-                <option value="Field 4 (Groundnut - 2.0 Acres)">Field 4 (Groundnut)</option>
-              </select>
-            </div>
-          </div>
+                <div>
+                  <label htmlFor="task-crop" className="block font-semibold text-slate-700 mb-1.5">
+                    Crop *
+                  </label>
+                  <select
+                    id="task-crop"
+                    required
+                    value={selectedCropId}
+                    disabled={cropsLoading}
+                    onChange={(e) => {
+                      setSelectedCropId(Number(e.target.value));
+                      setScheduleError(null);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer disabled:opacity-60"
+                  >
+                    {selectedCropId === 0 && (
+                      <option value={0}>{cropsLoading ? 'Loading crops...' : 'Select crop'}</option>
+                    )}
+                    {farmCropList.length > 0 && (
+                      <optgroup label="Crops on this Farm">
+                        {farmCropList.map((c) => (
+                          <option key={`farm-crop-${c.id}`} value={c.id}>
+                            {c.label}
+                            {c.isPrimary ? ' (Primary)' : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {otherCropList.length > 0 && (
+                      <optgroup label={farmCropList.length > 0 ? 'All Crops' : 'Select Crop'}>
+                        {otherCropList.map((c) => (
+                          <option key={`all-crop-${c.id}`} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="task-date" className="block font-semibold text-slate-700 mb-1.5">
-                Date *
-              </label>
-              <input
-                id="task-date"
-                type="date"
-                required
-                min={todayIso}
-                value={taskDate}
-                onChange={(e) => handleDateChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
-              />
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="task-category" className="block font-semibold text-slate-700 mb-1.5">
+                    Category *
+                  </label>
+                  <select
+                    id="task-category"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer"
+                  >
+                    {CALENDAR_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-            <div>
-              <label htmlFor="task-from-time" className="block font-semibold text-slate-700 mb-1.5">
-                From Time *
-              </label>
-              <input
-                id="task-from-time"
-                type="time"
-                required
-                min={minFromTime}
-                value={fromTime}
-                onChange={(e) => handleFromTimeChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
-              />
-            </div>
+                <div>
+                  <label htmlFor="task-priority" className="block font-semibold text-slate-700 mb-1.5">
+                    Priority
+                  </label>
+                  <select
+                    id="task-priority"
+                    value={priority}
+                    onChange={(e) => setPriority(e.target.value as CalendarTaskPriority)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer"
+                  >
+                    {CALENDAR_PRIORITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-            <div>
-              <label htmlFor="task-to-time" className="block font-semibold text-slate-700 mb-1.5">
-                To Time
-              </label>
-              <input
-                id="task-to-time"
-                type="time"
-                min={minToTime}
-                value={toTime}
-                onChange={(e) => handleToTimeChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
-              />
-            </div>
-          </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="task-date" className="block font-semibold text-slate-700 mb-1.5">
+                    Due Date *
+                  </label>
+                  <input
+                    id="task-date"
+                    type="date"
+                    required
+                    min={todayIso}
+                    value={taskDate}
+                    onChange={(e) => handleDateChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+                  />
+                </div>
 
-          {scheduleError && (
+                <div>
+                  <label htmlFor="task-due-time" className="block font-semibold text-slate-700 mb-1.5">
+                    Due Time
+                  </label>
+                  <input
+                    id="task-due-time"
+                    type="time"
+                    min={minFromTime}
+                    value={dueTime}
+                    onChange={(e) => handleDueTimeChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="task-reminder-date" className="block font-semibold text-slate-700 mb-1.5">
+                    Reminder Date
+                  </label>
+                  <input
+                    id="task-reminder-date"
+                    type="date"
+                    min={todayIso}
+                    max={taskDate || undefined}
+                    value={reminderDate}
+                    onChange={(e) => handleReminderDateChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="task-category" className="block font-semibold text-slate-700 mb-1.5">
+                    Category
+                  </label>
+                  <select
+                    id="task-category"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer"
+                  >
+                    <option value="fertilizer">Fertilizer</option>
+                    <option value="pest">Crop Protection</option>
+                    <option value="irrigation">Irrigation</option>
+                    <option value="harvest">Harvesting</option>
+                    <option value="general">General</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="task-field" className="block font-semibold text-slate-700 mb-1.5">
+                    Field
+                  </label>
+                  <select
+                    id="task-field"
+                    value={field}
+                    onChange={(e) => setField(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer"
+                  >
+                    <option value="Field 1 (Basmati Rice - 5.0 Acres)">Field 1 (Paddy)</option>
+                    <option value="Field 2 (Chilli - 3.0 Acres)">Field 2 (Chilli)</option>
+                    <option value="Field 3 (Maize - 2.5 Acres)">Field 3 (Maize)</option>
+                    <option value="Field 4 (Groundnut - 2.0 Acres)">Field 4 (Groundnut)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="task-date" className="block font-semibold text-slate-700 mb-1.5">
+                    Date *
+                  </label>
+                  <input
+                    id="task-date"
+                    type="date"
+                    required
+                    min={todayIso}
+                    value={taskDate}
+                    onChange={(e) => handleDateChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="task-from-time" className="block font-semibold text-slate-700 mb-1.5">
+                    From Time *
+                  </label>
+                  <input
+                    id="task-from-time"
+                    type="time"
+                    required
+                    min={minFromTime}
+                    value={dueTime}
+                    onChange={(e) => handleDueTimeChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="task-to-time" className="block font-semibold text-slate-700 mb-1.5">
+                    To Time
+                  </label>
+                  <input
+                    id="task-to-time"
+                    type="time"
+                    min={minToTime}
+                    value={toTime}
+                    onChange={(e) => handleToTimeChange(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="task-notes" className="block font-semibold text-slate-700 mb-1.5">
+                  Notes (optional)
+                </label>
+                <textarea
+                  id="task-notes"
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Dosage or reminders..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm text-slate-900"
+                />
+              </div>
+            </>
+          )}
+
+          {displayError && (
             <p
               role="alert"
               className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2"
             >
-              {scheduleError}
+              {displayError}
             </p>
           )}
-
-          <div>
-            <label htmlFor="task-notes" className="block font-semibold text-slate-700 mb-1.5">
-              Notes (optional)
-            </label>
-            <textarea
-              id="task-notes"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Dosage or reminders..."
-              className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm text-slate-900"
-            />
-          </div>
 
           <div className="pt-2 flex gap-2.5">
             <button
               type="button"
+              disabled={adding}
               onClick={onClose}
-              className="flex-1 py-2.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
+              className="flex-1 py-2.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer disabled:opacity-50"
             >
               {t('common.cancel')}
             </button>
             <button
               type="submit"
-              className="flex-1 py-2.5 text-xs font-semibold text-white bg-[#113e2e] hover:bg-[#0a291f] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+              disabled={adding || noFarmsAvailable}
+              className="flex-1 py-2.5 text-xs font-semibold text-white bg-[#113e2e] hover:bg-[#0a291f] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <Plus className="w-4 h-4" />
-              <span>{t('calendar.addTask')}</span>
+              {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              <span>{adding ? 'Saving...' : t('calendar.addTask')}</span>
             </button>
           </div>
         </form>

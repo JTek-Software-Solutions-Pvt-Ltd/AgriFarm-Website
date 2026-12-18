@@ -7,12 +7,14 @@ import { configureStore } from '@reduxjs/toolkit';
 import authReducer from '../../features/auth/store/authSlice';
 import uiReducer from './uiSlice';
 import weatherReducer from '../../features/weather/store/weatherSlice';
+import cropCalendarReducer from '../../features/crops/store/cropCalendarSlice';
 
 export const store = configureStore({
   reducer: {
     auth: authReducer,
     ui: uiReducer,
     weather: weatherReducer,
+    cropCalendar: cropCalendarReducer,
   },
 });
 

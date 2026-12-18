@@ -978,3 +978,43 @@ export interface CropRecommendResponse {
   };
 }
 
+export type CalendarTaskPriority = 'low' | 'normal' | 'high';
+
+export interface CropCalendarTaskRecord {
+  task_id: number;
+  user_id?: number;
+  farm_id: number;
+  farm_name: string;
+  crop_id: number;
+  crop_name: string;
+  title: string;
+  category: string;
+  priority: CalendarTaskPriority | string;
+  task_status: number;
+  due_date: string;
+  due_time: string;
+  reminder_date: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AddCalendarTaskPayload {
+  farmId: number;
+  cropId: number;
+  title: string;
+  category: string;
+  priority?: CalendarTaskPriority;
+  due_date: string;
+  due_time?: string;
+  reminder_date?: string | null;
+}
+
+export interface ListCalendarTasksQuery {
+  farmId?: number;
+  cropId?: number;
+  priority?: CalendarTaskPriority;
+  fromDate?: string;
+  toDate?: string;
+}
+
+

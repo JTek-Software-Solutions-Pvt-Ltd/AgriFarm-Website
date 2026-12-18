@@ -12,5 +12,20 @@ export {
   buildDefaultCropRecommendInput,
   fetchCropRecommendationsApi,
 } from './services/cropRecommendApi';
+export {
+  CALENDAR_CATEGORY_OPTIONS,
+  CALENDAR_PRIORITY_OPTIONS,
+  addCalendarTaskApi,
+  deleteCalendarTaskApi,
+  listCalendarTasksApi,
+} from './services/cropCalendarApi';
+export {
+  clearCropCalendarErrors,
+  createCalendarTask,
+  fetchCalendarTasks,
+  removeCalendarTask,
+  selectCropCalendarUi,
+  toggleApiTaskCompletion,
+} from './store/cropCalendarSlice';
 export { MyCropsView } from './pages/MyCropsView';
 export { CropCalendarView } from './pages/CropCalendarView';
