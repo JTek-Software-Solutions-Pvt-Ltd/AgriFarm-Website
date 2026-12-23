@@ -4,7 +4,7 @@
  */
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Layers, Loader2, Plus, Sprout, X } from 'lucide-react';
+import { ArrowRight, Check, Layers, Loader2, MapPin, Plus, Sprout, X } from 'lucide-react';
 import {
   AddFarmingDetailPayload,
   FarmingDetailRecord,
@@ -14,7 +14,6 @@ import {
   addDaysToIsoDate,
   getLocalTodayIso,
   sanitizeDigitsInput,
-  sanitizeFarmHoldingInput,
   validateFromToDateRange,
 } from '../../../shared/utils/dateTime';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
@@ -35,7 +34,10 @@ import {
 import {
   computeFarmCropAllocation,
   formatHoldingNumericString,
+  isAcreUnit,
   parseHoldingAcres,
+  roundHoldingAcres,
+  splitHoldingParts,
 } from '../utils/farmingSync';
 import {
   CROP_CATEGORY_OPTIONS,
@@ -46,12 +48,6 @@ import {
   SOWING_METHOD_OPTIONS,
   WATER_SOURCE_OPTIONS,
 } from './FarmingFormsSection';
-import {
-  createFarmLocationFromFarmer,
-  FarmerDefaultLocation,
-  FarmLocationFields,
-  FarmLocationValue,
-} from './FarmLocationFields';
 
 interface AddFarmModalProps {
   isOpen: boolean;
@@ -62,7 +58,8 @@ interface AddFarmModalProps {
 interface AddCropModalDraft {
   farmId: number;
   cropId: number;
-  farmHolding: string;
+  farmHoldingWhole: string;
+  farmHoldingDecimal: string;
   cropVariety: string;
   cultivationStartDate: string;
   expectedHarvestDate: string;
@@ -75,7 +72,6 @@ interface AddCropModalDraft {
   season: string;
   cropCategory: string;
   isPrimaryCrop: boolean;
-  location: FarmLocationValue;
 }
 
 function getDefaultAgriYear(): string {
@@ -96,37 +92,23 @@ function buildOptionsWithCurrent(base: readonly string[], current: string): stri
 function createInitialDraft(
   defaultFarmId: number,
   defaultCropId: number,
-  defaultFarmerLocation?: FarmerDefaultLocation,
   editingCrop?: FarmingDetailRecord | null
 ): AddCropModalDraft {
   if (editingCrop) {
-    const hasCropLoc = Boolean(
-      editingCrop.state_id ||
-        editingCrop.state_name ||
-        editingCrop.district_id ||
-        editingCrop.district_name ||
-        editingCrop.village_id ||
-        editingCrop.village_name ||
-        editingCrop.pincode
-    );
-    const location: FarmLocationValue = hasCropLoc
-      ? {
-          stateId: editingCrop.state_id,
-          stateName: editingCrop.state_name || '',
-          districtId: editingCrop.district_id,
-          districtName: editingCrop.district_name || '',
-          villageId: editingCrop.village_id,
-          villageName: editingCrop.village_name || '',
-          pincode: sanitizeDigitsInput(editingCrop.pincode || '', 6),
-        }
-      : createFarmLocationFromFarmer(defaultFarmerLocation);
-
     const parsedAcres = parseHoldingAcres(editingCrop.farm_holding);
+    const parts = splitHoldingParts(parsedAcres);
 
     return {
       farmId: editingCrop.farm_id && editingCrop.farm_id > 0 ? editingCrop.farm_id : defaultFarmId,
       cropId: editingCrop.crop_id > 0 ? editingCrop.crop_id : defaultCropId,
-      farmHolding: parsedAcres > 0 ? String(parsedAcres) : '',
+      farmHoldingWhole: parsedAcres > 0 ? String(parts.farm_holding) : '',
+      farmHoldingDecimal:
+        typeof editingCrop.farm_holding_decimal === 'number' &&
+        Number.isFinite(editingCrop.farm_holding_decimal)
+          ? String(editingCrop.farm_holding_decimal)
+          : parsedAcres > 0
+            ? String(parts.farm_holding_decimal)
+            : '0',
       cropVariety: editingCrop.crop_variety || '',
       cultivationStartDate: editingCrop.cultivation_start_date || '',
       expectedHarvestDate: editingCrop.expected_harvest_date || '',
@@ -139,14 +121,14 @@ function createInitialDraft(
       season: editingCrop.season || '',
       cropCategory: editingCrop.crop_category || '',
       isPrimaryCrop: editingCrop.primary_crop === 1,
-      location,
     };
   }
 
   return {
     farmId: defaultFarmId > 0 ? defaultFarmId : 0,
     cropId: defaultCropId > 0 ? defaultCropId : 0,
-    farmHolding: '',
+    farmHoldingWhole: '',
+    farmHoldingDecimal: '',
     cropVariety: '',
     cultivationStartDate: '',
     expectedHarvestDate: '',
@@ -159,7 +141,6 @@ function createInitialDraft(
     season: '',
     cropCategory: '',
     isPrimaryCrop: false,
-    location: createFarmLocationFromFarmer(defaultFarmerLocation),
   };
 }
 
@@ -210,34 +191,13 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
       return withSpace?.farmId ?? farms[0]?.farm_id ?? 0;
     }, [editingCrop?.farm_id, farmAllocations, farms]);
 
-    const defaultFarmerLocation = useMemo<FarmerDefaultLocation>(
-      () => ({
-        stateId: user?.stateId,
-        stateName: user?.state,
-        districtId: user?.districtId,
-        districtName: user?.district,
-        villageId: user?.villageId,
-        villageName: user?.village,
-        pincode: user?.pincode,
-      }),
-      [
-        user?.district,
-        user?.districtId,
-        user?.pincode,
-        user?.state,
-        user?.stateId,
-        user?.village,
-        user?.villageId,
-      ]
-    );
-
     const existingCropIds = useMemo(
       () => new Set(farmingDetails.map((d) => d.crop_id)),
       [farmingDetails]
     );
 
     const [draft, setDraft] = useState<AddCropModalDraft>(() =>
-      createInitialDraft(defaultFarmId, 0, defaultFarmerLocation, editingCrop)
+      createInitialDraft(defaultFarmId, 0, editingCrop)
     );
     const [formError, setFormError] = useState<string | null>(null);
     const wasOpenRef = useRef(false);
@@ -271,9 +231,7 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
       if (shouldResetDraft) {
         wasOpenRef.current = true;
         lastEditingIdRef.current = currentEditingId;
-        setDraft(
-          createInitialDraft(defaultFarmId, 0, defaultFarmerLocation, editingCrop)
-        );
+        setDraft(createInitialDraft(defaultFarmId, 0, editingCrop));
         setFormError(null);
       }
     }, [
@@ -291,7 +249,6 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
       farmingDetailsLoading,
       farmingDetailsError,
       defaultFarmId,
-      defaultFarmerLocation,
       editingCrop,
     ]);
 
@@ -333,14 +290,6 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
       []
     );
 
-    const patchLocation = useCallback((patch: Partial<FarmLocationValue>) => {
-      setDraft((prev) => ({
-        ...prev,
-        location: { ...prev.location, ...patch },
-      }));
-      setFormError(null);
-    }, []);
-
     const handleStartDateChange = useCallback((val: string) => {
       setDraft((prev) => ({
         ...prev,
@@ -355,7 +304,7 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
 
     const handleGoToProfile = useCallback(() => {
       onClose();
-      dispatch(setActiveTab('profile'));
+      dispatch(setActiveTab('my-crops'));
     }, [dispatch, onClose]);
 
     const handleSubmit = useCallback(
@@ -386,9 +335,12 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
           }
         }
 
-        const cleanedHolding = sanitizeFarmHoldingInput(draft.farmHolding).trim();
-        const parsedHolding = Number(cleanedHolding);
-        if (!cleanedHolding || !Number.isFinite(parsedHolding) || parsedHolding <= 0) {
+        const cleanWhole = sanitizeDigitsInput(draft.farmHoldingWhole, 6);
+        const cleanDec = sanitizeDigitsInput(draft.farmHoldingDecimal, 2);
+        const holdingWhole = cleanWhole ? Math.max(0, Math.trunc(Number(cleanWhole))) : 0;
+        const holdingDecimal = cleanDec ? Math.min(99, Math.max(0, Math.trunc(Number(cleanDec)))) : 0;
+        const parsedHolding = roundHoldingAcres(holdingWhole + holdingDecimal / 100);
+        if ((!cleanWhole && !cleanDec) || !Number.isFinite(parsedHolding) || parsedHolding <= 0) {
           setFormError('Please enter a valid positive number for Cultivated Area (Acres).');
           return;
         }
@@ -433,12 +385,6 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
           return;
         }
 
-        const trimmedPin = sanitizeDigitsInput(draft.location.pincode, 6);
-        if (trimmedPin && !/^\d{6}$/.test(trimmedPin)) {
-          setFormError('Please enter a valid 6-digit Indian pincode for this crop location.');
-          return;
-        }
-
         const trimmedAgriYear = draft.agricultureYear.trim();
         if (trimmedAgriYear && !/^\d{4}-\d{2}$/.test(trimmedAgriYear)) {
           setFormError('Agriculture Year must be in YYYY-YY format (e.g. 2026-27).');
@@ -459,13 +405,6 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
               farm_id: selectedFarm?.farm_id ?? editingCrop.farm_id,
               farm_name: selectedFarm?.farm_name ?? editingCrop.farm_name,
               crop_id: editingCrop.crop_id,
-              ...(draft.location.stateId ? { state_id: draft.location.stateId } : {}),
-              ...(draft.location.districtId ? { district_id: draft.location.districtId } : {}),
-              ...(draft.location.villageId ? { village_id: draft.location.villageId } : {}),
-              ...(trimmedPin ? { pincode: trimmedPin } : {}),
-              ...(draft.location.stateName ? { state_name: draft.location.stateName } : {}),
-              ...(draft.location.districtName ? { district_name: draft.location.districtName } : {}),
-              ...(draft.location.villageName ? { village_name: draft.location.villageName } : {}),
               crop_variety: draft.cropVariety.trim(),
               ...(startDateTrimmed ? { cultivation_start_date: startDateTrimmed } : {}),
               ...(harvestDateTrimmed ? { expected_harvest_date: harvestDateTrimmed } : {}),
@@ -474,7 +413,8 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
               soil_type: draft.soilType.trim(),
               sowing_method: draft.sowingMethod.trim(),
               water_source: draft.waterSource.trim(),
-              farm_holding: parsedHolding,
+              farm_holding: holdingWhole,
+              farm_holding_decimal: holdingDecimal,
               ...(trimmedAgriYear ? { agriculture_year: trimmedAgriYear } : {}),
               ...(normalizedSeason ? { season: normalizedSeason } : {}),
               primary_crop: draft.isPrimaryCrop ? 1 : 0,
@@ -486,13 +426,6 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
               farm_id: draft.farmId,
               farm_name: selectedFarm!.farm_name,
               crop_id: draft.cropId,
-              ...(draft.location.stateId ? { state_id: draft.location.stateId } : {}),
-              ...(draft.location.districtId ? { district_id: draft.location.districtId } : {}),
-              ...(draft.location.villageId ? { village_id: draft.location.villageId } : {}),
-              ...(trimmedPin ? { pincode: trimmedPin } : {}),
-              ...(draft.location.stateName ? { state_name: draft.location.stateName } : {}),
-              ...(draft.location.districtName ? { district_name: draft.location.districtName } : {}),
-              ...(draft.location.villageName ? { village_name: draft.location.villageName } : {}),
               crop_variety: draft.cropVariety.trim(),
               ...(startDateTrimmed ? { cultivation_start_date: startDateTrimmed } : {}),
               ...(harvestDateTrimmed ? { expected_harvest_date: harvestDateTrimmed } : {}),
@@ -501,10 +434,11 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
               soil_type: draft.soilType.trim(),
               sowing_method: draft.sowingMethod.trim(),
               water_source: draft.waterSource.trim(),
-              farm_holding: parsedHolding,
+              farm_holding: holdingWhole,
+              farm_holding_decimal: holdingDecimal,
               ...(trimmedAgriYear ? { agriculture_year: trimmedAgriYear } : {}),
               ...(normalizedSeason ? { season: normalizedSeason } : {}),
-              ...(draft.isPrimaryCrop ? { primary_crop: 1 } : {}),
+              primary_crop: draft.isPrimaryCrop ? 1 : 0,
               ...(draft.cropCategory.trim() ? { crop_category: draft.cropCategory.trim() } : {}),
             };
             await dispatch(addFarmingDetail(addPayload)).unwrap();
@@ -601,7 +535,7 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
                 </h2>
                 <p className="text-[11px] text-slate-500">
                   {isEditMode
-                    ? `Update cultivation details, acreage, and field location${selectedFarm ? ` on ${selectedFarm.farm_name}` : ''}.`
+                    ? `Update cultivation details and acreage${selectedFarm ? ` on ${selectedFarm.farm_name}` : ''}.`
                     : 'Assign a cultivated crop and acreage to one of your farms.'}
                 </p>
               </div>
@@ -630,7 +564,7 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
               <div className="space-y-1 max-w-sm mx-auto">
                 <h3 className="text-sm font-bold text-[#14382d]">Add a Farm First</h3>
                 <p className="text-xs text-slate-600">
-                  Set your Total Farm Holding and create at least one farm (e.g. Hyderabad Farm) in your Profile before cultivating crops.
+                  You cannot add a crop without a farm. Add a farm in My Crops (or Profile) first, then add your crops here.
                 </p>
               </div>
               <div className="pt-1 flex items-center justify-center gap-2.5">
@@ -646,7 +580,7 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
                   onClick={handleGoToProfile}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold transition cursor-pointer"
                 >
-                  <span>Go to Profile</span>
+                  <span>Go to Add Farm</span>
                   <ArrowRight className="w-3.5 h-3.5 text-[#e5b54f]" />
                 </button>
               </div>
@@ -657,38 +591,66 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
               className="p-4 sm:p-5 space-y-3.5 overflow-y-auto text-xs"
             >
               {/* Farm Capacity Banner */}
-              {selectedFarm && selectedFarmAlloc && (
-                <div className="rounded-xl border border-[#d5e7db] bg-[#f8faf7] p-3 flex flex-wrap items-center justify-between gap-2 tabular-nums">
-                  <div className="text-xs text-slate-700">
-                    <span className="font-bold text-[#14382d]">{selectedFarm.farm_name}</span>
-                    {' · '}
-                    <span>Total: {capacityStr} ac</span>
-                    {' · '}
-                    <span>
-                      {isEditMode ? 'Other Crops: ' : 'Cultivated: '}
-                      {cultivatedStr} ac
-                    </span>
-                    {' · '}
-                    <span
-                      className={`font-bold ${
-                        selectedFarmAlloc.remainingAcres > 0 ? 'text-[#175638]' : 'text-red-700'
-                      }`}
-                    >
-                      {isEditMode ? 'Max for this crop: ' : 'Available: '}
-                      {remainingStr} ac
-                    </span>
+              {selectedFarm && selectedFarmAlloc && (() => {
+                const selectedFarmLocation =
+                  [selectedFarm.village, selectedFarm.district, selectedFarm.state]
+                    .filter(Boolean)
+                    .join(', ') ||
+                  (selectedFarm.pincode ? `Pincode ${selectedFarm.pincode}` : '');
+                return (
+                  <div className="rounded-xl border border-[#d5e7db] bg-[#f8faf7] p-3 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                    <div className="space-y-1">
+                      <div className="text-xs text-slate-700">
+                        <span className="font-bold text-[#14382d]">{selectedFarm.farm_name}</span>
+                        {' · '}
+                        <span>
+                          Total:{' '}
+                          {!isAcreUnit(selectedFarm.farm_holding_unit) && selectedFarm.farm_holding
+                            ? `${selectedFarm.farm_holding} ${selectedFarm.farm_holding_unit} (≈ ${capacityStr} ac)`
+                            : `${capacityStr} ac`}
+                        </span>
+                        {' · '}
+                        <span>
+                          {isEditMode ? 'Other Crops: ' : 'Cultivated: '}
+                          {cultivatedStr} ac
+                        </span>
+                        {' · '}
+                        <span
+                          className={`font-bold ${
+                            selectedFarmAlloc.remainingAcres > 0 ? 'text-[#175638]' : 'text-red-700'
+                          }`}
+                        >
+                          {isEditMode ? 'Max for this crop: ' : 'Available: '}
+                          {remainingStr} ac
+                        </span>
+                      </div>
+                      {selectedFarmLocation && (
+                        <div className="flex items-center gap-1 text-[11px] text-slate-600">
+                          <MapPin className="w-3 h-3 text-[#175638] shrink-0" />
+                          <span>{selectedFarmLocation}</span>
+                        </div>
+                      )}
+                    </div>
+                    {selectedFarmAlloc.remainingAcres > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const remParts = splitHoldingParts(selectedFarmAlloc.remainingAcres);
+                          setDraft((prev) => ({
+                            ...prev,
+                            farmHoldingWhole: String(remParts.farm_holding),
+                            farmHoldingDecimal: String(remParts.farm_holding_decimal),
+                          }));
+                          setFormError(null);
+                        }}
+                        className="text-[11px] font-semibold text-[#175638] hover:underline cursor-pointer shrink-0"
+                      >
+                        {isEditMode ? `Use max (${remainingStr} ac)` : `Use remaining (${remainingStr} ac)`}
+                      </button>
+                    )}
                   </div>
-                  {selectedFarmAlloc.remainingAcres > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => updateField('farmHolding', remainingStr)}
-                      className="text-[11px] font-semibold text-[#175638] hover:underline cursor-pointer shrink-0"
-                    >
-                      {isEditMode ? `Use max (${remainingStr} ac)` : `Use remaining (${remainingStr} ac)`}
-                    </button>
-                  )}
-                </div>
-              )}
+                );
+              })()}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
@@ -761,28 +723,57 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
 
                 <div>
                   <label
-                    htmlFor="modal-add-crop-holding"
+                    htmlFor="modal-add-crop-holding-whole"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
                     Cultivated Area (Acres) *
                   </label>
-                  <input
-                    id="modal-add-crop-holding"
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    maxLength={8}
-                    value={draft.farmHolding}
-                    onChange={(e) =>
-                      updateField('farmHolding', sanitizeFarmHoldingInput(e.target.value))
-                    }
-                    placeholder={
-                      selectedFarmAlloc && selectedFarmAlloc.remainingAcres > 0
-                        ? `Max ${remainingStr} ac`
-                        : 'e.g. 5'
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-medium text-slate-900 tabular-nums"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="modal-add-crop-holding-whole"
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      maxLength={6}
+                      value={draft.farmHoldingWhole}
+                      onChange={(e) =>
+                        updateField('farmHoldingWhole', sanitizeDigitsInput(e.target.value, 6))
+                      }
+                      placeholder={
+                        selectedFarmAlloc && selectedFarmAlloc.remainingAcres > 0
+                          ? `Max ${Math.floor(selectedFarmAlloc.remainingAcres)}`
+                          : 'e.g. 2'
+                      }
+                      aria-label="Cultivated area whole acres"
+                      className="w-full min-w-0 px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-medium text-slate-900 tabular-nums"
+                    />
+                    <span className="text-base font-bold text-slate-500 select-none">.</span>
+                    <input
+                      id="modal-add-crop-holding-decimal"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={2}
+                      value={draft.farmHoldingDecimal}
+                      onChange={(e) =>
+                        updateField('farmHoldingDecimal', sanitizeDigitsInput(e.target.value, 2))
+                      }
+                      placeholder="00"
+                      aria-label="Cultivated area decimal acres"
+                      className="w-16 shrink-0 px-2 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-medium text-slate-900 tabular-nums text-center"
+                    />
+                  </div>
+                  {(() => {
+                    const wNum = Number(sanitizeDigitsInput(draft.farmHoldingWhole, 6) || '0');
+                    const dNum = Math.min(99, Number(sanitizeDigitsInput(draft.farmHoldingDecimal, 2) || '0'));
+                    const total = roundHoldingAcres(wNum + dNum / 100);
+                    return (
+                      <p className="text-[10px] text-slate-500 mt-1 tabular-nums">
+                        {(draft.farmHoldingWhole !== '' || draft.farmHoldingDecimal !== '') && total > 0
+                          ? `= ${wNum}.${String(dNum).padStart(2, '0')} Acres`
+                          : 'Whole · Decimal (00–99)'}
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 <div>
@@ -1044,15 +1035,6 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
                   {selectedCropLabel} is already in your cultivated crops. Saving here will update that existing crop record instead of creating a separate entry.
                 </div>
               )}
-
-              <FarmLocationFields
-                idPrefix={isEditMode ? 'modal-edit-crop' : 'modal-add-crop'}
-                value={draft.location}
-                defaultFarmerLocation={defaultFarmerLocation}
-                onPatch={patchLocation}
-                columns={2}
-                inputClassName="bg-[#f8faf7]"
-              />
 
               {formError && (
                 <div

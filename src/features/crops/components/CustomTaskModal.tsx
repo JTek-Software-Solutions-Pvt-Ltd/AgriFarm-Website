@@ -8,12 +8,11 @@ import { Calendar, Loader2, Plus, X } from 'lucide-react';
 import { CalendarTask, CalendarTaskPriority } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
-import { setAddFarmModalOpen } from '../../../app/store/uiSlice';
+import { setActiveTab, setAddFarmModalOpen } from '../../../app/store/uiSlice';
 import {
-  fetchCropList,
+  fetchFarmingDetails,
   fetchFarms,
   selectAuthUser,
-  selectCropOptionsUi,
   selectFarmsUi,
   selectIsAuthenticated,
 } from '../../auth';
@@ -88,16 +87,13 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
   const {
-    crops: cropOptions,
-    cropsLoaded,
-    cropsLoading,
-    cropsError,
-  } = useAppSelector(selectCropOptionsUi);
-  const {
     farms,
     farmsLoaded,
     farmsLoading,
     farmsError,
+    farmingDetailsLoaded,
+    farmingDetailsLoading,
+    farmingDetailsError,
   } = useAppSelector(selectFarmsUi);
   const { adding, addError } = useAppSelector(selectCropCalendarUi);
 
@@ -124,14 +120,14 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
     if (!farmsLoaded && !farmsLoading && !farmsError) {
       dispatch(fetchFarms());
     }
-    if (!cropsLoaded && !cropsLoading && !cropsError) {
-      dispatch(fetchCropList());
+    if (!farmingDetailsLoaded && !farmingDetailsLoading && !farmingDetailsError) {
+      dispatch(fetchFarmingDetails());
     }
   }, [
-    cropsError,
-    cropsLoaded,
-    cropsLoading,
     dispatch,
+    farmingDetailsError,
+    farmingDetailsLoaded,
+    farmingDetailsLoading,
     farmsError,
     farmsLoaded,
     farmsLoading,
@@ -156,39 +152,10 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
     if (isAuthenticated) {
       const initialFarmId = farms[0]?.farm_id ?? 0;
       setSelectedFarmId(initialFarmId);
-      const farmCrop = farmingDetails.find((d) => d.farm_id === initialFarmId)?.crop_id;
-      const initialCropId = farmCrop || user?.cropId || cropOptions[0]?.id || 0;
-      setSelectedCropId(initialCropId);
+      const farmCrop = farmingDetails.find((d) => d.farm_id === initialFarmId)?.crop_id ?? 0;
+      setSelectedCropId(farmCrop);
     }
   }, [isOpen, isAuthenticated, dispatch]);
-
-  // Keep selectedFarmId / selectedCropId populated when farms/crops finish loading while modal is open
-  useEffect(() => {
-    if (!isOpen || !isAuthenticated) return;
-    if (selectedFarmId === 0 && farms.length > 0) {
-      const nextFarmId = farms[0].farm_id;
-      setSelectedFarmId(nextFarmId);
-      if (selectedCropId === 0) {
-        const farmCrop = farmingDetails.find((d) => d.farm_id === nextFarmId)?.crop_id;
-        setSelectedCropId(farmCrop || user?.cropId || cropOptions[0]?.id || 0);
-      }
-    } else if (selectedCropId === 0) {
-      const farmCrop = farmingDetails.find((d) => d.farm_id === selectedFarmId)?.crop_id;
-      const fallbackCropId = farmCrop || user?.cropId || cropOptions[0]?.id || 0;
-      if (fallbackCropId > 0) {
-        setSelectedCropId(fallbackCropId);
-      }
-    }
-  }, [
-    cropOptions,
-    farmingDetails,
-    farms,
-    isAuthenticated,
-    isOpen,
-    selectedCropId,
-    selectedFarmId,
-    user?.cropId,
-  ]);
 
   const farmCropList = useMemo(() => {
     if (!selectedFarmId) return [];
@@ -207,10 +174,33 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
     return list;
   }, [farmingDetails, selectedFarmId]);
 
-  const otherCropList = useMemo(() => {
-    const farmCropIds = new Set(farmCropList.map((c) => c.id));
-    return cropOptions.filter((c) => !farmCropIds.has(c.id));
-  }, [cropOptions, farmCropList]);
+  // Keep selectedFarmId / selectedCropId synced strictly with the user's farms & cultivated crops
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated) return;
+    if (selectedFarmId === 0 && farms.length > 0) {
+      const nextFarmId = farms[0].farm_id;
+      setSelectedFarmId(nextFarmId);
+      const farmCrop = farmingDetails.find((d) => d.farm_id === nextFarmId)?.crop_id ?? 0;
+      setSelectedCropId(farmCrop);
+      return;
+    }
+    if (selectedFarmId > 0) {
+      const validOnFarm = farmCropList.some((c) => c.id === selectedCropId);
+      if (!validOnFarm) {
+        setSelectedCropId(farmCropList[0]?.id ?? 0);
+      }
+    } else if (selectedCropId !== 0) {
+      setSelectedCropId(0);
+    }
+  }, [
+    farmCropList,
+    farmingDetails,
+    farms,
+    isAuthenticated,
+    isOpen,
+    selectedCropId,
+    selectedFarmId,
+  ]);
 
   if (!isOpen) return null;
 
@@ -229,9 +219,7 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
     setSelectedFarmId(nextFarmId);
     setScheduleError(null);
     const matchingCrop = farmingDetails.find((d) => d.farm_id === nextFarmId);
-    if (matchingCrop && matchingCrop.crop_id > 0) {
-      setSelectedCropId(matchingCrop.crop_id);
-    }
+    setSelectedCropId(matchingCrop && matchingCrop.crop_id > 0 ? matchingCrop.crop_id : 0);
   };
 
   const handleDateChange = (nextDate: string) => {
@@ -435,6 +423,17 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
 
   const displayError = scheduleError || (isAuthenticated ? addError : null);
   const noFarmsAvailable = isAuthenticated && farmsLoaded && farms.length === 0;
+  const noCropsAtAll =
+    isAuthenticated && farmingDetailsLoaded && farmingDetails.length === 0;
+  const noCropsOnSelectedFarm =
+    isAuthenticated &&
+    farmingDetailsLoaded &&
+    selectedFarmId > 0 &&
+    farmCropList.length === 0;
+  const selectedFarmName =
+    farms.find((f) => f.farm_id === selectedFarmId)?.farm_name || 'this farm';
+  const showAddCropNotice = noCropsAtAll || noCropsOnSelectedFarm;
+  const cannotSubmitTask = adding || noFarmsAvailable || showAddCropNotice;
 
   return (
     <div
@@ -466,19 +465,47 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs overflow-y-auto">
-          {noFarmsAvailable && (
-            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
-              <span>Add a farm first to schedule crop calendar tasks.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  dispatch(setAddFarmModalOpen(true));
-                }}
-                className="px-2.5 py-1 rounded-lg bg-[#113e2e] text-white font-semibold whitespace-nowrap cursor-pointer"
-              >
-                + Add Farm
-              </button>
+          {(noFarmsAvailable || showAddCropNotice) && (
+            <div className="space-y-2">
+              {noFarmsAvailable && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+                  <span>No farm added yet. Add a farm first before adding crops or tasks.</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      dispatch(setActiveTab('my-crops'));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#113e2e] text-white font-semibold whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    + Add Farm
+                  </button>
+                </div>
+              )}
+
+              {showAddCropNotice && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+                  <span>
+                    {noFarmsAvailable
+                      ? 'No crops added yet. Add a farm first, then add your crops.'
+                      : noCropsAtAll
+                        ? 'No crops added yet. Add a crop to schedule calendar tasks.'
+                        : `No crops added on ${selectedFarmName} yet. Add a crop to schedule tasks.`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={noFarmsAvailable}
+                    title={noFarmsAvailable ? 'Add a farm first' : 'Add crop'}
+                    onClick={() => {
+                      onClose();
+                      dispatch(setAddFarmModalOpen(true));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#113e2e] text-white font-semibold whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    + Add Crop
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -530,40 +557,34 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
 
                 <div>
                   <label htmlFor="task-crop" className="block font-semibold text-slate-700 mb-1.5">
-                    Crop *
+                    My Crop *
                   </label>
                   <select
                     id="task-crop"
                     required
                     value={selectedCropId}
-                    disabled={cropsLoading}
+                    disabled={farmingDetailsLoading || farmCropList.length === 0}
                     onChange={(e) => {
                       setSelectedCropId(Number(e.target.value));
                       setScheduleError(null);
                     }}
                     className="w-full px-3 py-2.5 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs text-slate-900 cursor-pointer disabled:opacity-60"
                   >
-                    {selectedCropId === 0 && (
-                      <option value={0}>{cropsLoading ? 'Loading crops...' : 'Select crop'}</option>
-                    )}
-                    {farmCropList.length > 0 && (
-                      <optgroup label="Crops on this Farm">
-                        {farmCropList.map((c) => (
-                          <option key={`farm-crop-${c.id}`} value={c.id}>
-                            {c.label}
-                            {c.isPrimary ? ' (Primary)' : ''}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {otherCropList.length > 0 && (
-                      <optgroup label={farmCropList.length > 0 ? 'All Crops' : 'Select Crop'}>
-                        {otherCropList.map((c) => (
-                          <option key={`all-crop-${c.id}`} value={c.id}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </optgroup>
+                    {farmCropList.length === 0 ? (
+                      <option value={0}>
+                        {farmingDetailsLoading
+                          ? 'Loading my crops...'
+                          : farms.length === 0
+                            ? 'Add a farm first'
+                            : 'No crops on this farm'}
+                      </option>
+                    ) : (
+                      farmCropList.map((c) => (
+                        <option key={`farm-crop-${c.id}`} value={c.id}>
+                          {c.label}
+                          {c.isPrimary ? ' (Primary)' : ''}
+                        </option>
+                      ))
                     )}
                   </select>
                 </div>
@@ -774,7 +795,7 @@ export const CustomTaskModal: React.FC<CustomTaskModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={adding || noFarmsAvailable}
+              disabled={cannotSubmitTask}
               className="flex-1 py-2.5 text-xs font-semibold text-white bg-[#113e2e] hover:bg-[#0a291f] rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}

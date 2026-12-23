@@ -39,7 +39,13 @@ import {
   pickBestImdCurrentStation,
 } from '../services/imdWeatherApi';
 import { getStoredJwt, getStoredUser } from '../../auth/utils/jwt';
-import { fetchUserProfile, logout, registerUser, verifyOtp } from '../../auth/store/authSlice';
+import {
+  fetchUserProfile,
+  logout,
+  registerUser,
+  saveUserProfile,
+  verifyOtp,
+} from '../../auth/store/authSlice';
 
 const WEATHER_CACHE_TTL_MS = 5 * 60 * 1000;
 const IMD_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -95,6 +101,10 @@ function normalizeAdvisoryUserId(userId?: string): number {
   if (!cleaned) return 1;
   const parsed = Number(cleaned);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
+function isSamePlaceText(a?: string, b?: string): boolean {
+  return (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
 }
 
 export function buildWeatherFetchKey(
@@ -883,9 +893,19 @@ const weatherSlice = createSlice({
         state.lastGeocodedAddressKey = action.meta.arg.addressQuery.trim().toLowerCase();
       })
       .addCase(resolveManualAddressCoords.fulfilled, (state, action) => {
-        if (action.payload && state.location.source !== 'gps') {
+        if (!action.payload) return;
+        if (state.location.source === 'profile') {
+          state.location = {
+            ...state.location,
+            latitude: action.payload.latitude,
+            longitude: action.payload.longitude,
+          };
+          state.pendingAddressQuery = null;
+          saveWeatherLocationStorage(state.location);
+        } else if (state.location.source !== 'gps') {
           state.location = action.payload;
           state.pendingAddressQuery = null;
+          saveWeatherLocationStorage(state.location);
         }
       })
       .addCase(fetchWeatherAdvisory.pending, (state, action) => {
@@ -1075,25 +1095,111 @@ const weatherSlice = createSlice({
           saveWeatherLocationStorage(state.location);
         }
       })
-      .addCase(fetchUserProfile.fulfilled, (state, action) => {
+      .addCase(saveUserProfile.fulfilled, (state, action) => {
         const u = action.payload.user;
-        if (
-          (state.location.source === 'default' || state.location.source === 'profile') &&
+        const hasProfileAddress = Boolean(u.village || u.district || u.state || u.pincode);
+        const hasCoords =
           typeof u.latitude === 'number' &&
           Number.isFinite(u.latitude) &&
           typeof u.longitude === 'number' &&
-          Number.isFinite(u.longitude)
+          Number.isFinite(u.longitude);
+
+        if (!hasProfileAddress && !hasCoords) return;
+
+        // Background sync triggered by Header/GPS/Weather location change must keep
+        // the user's explicit source ('manual' | 'gps') so a page reload does not
+        // get overwritten if the backend omits or rejects a free-text locality name.
+        if (action.meta.arg.silent) {
+          const samePlace =
+            isSamePlaceText(state.location.village, u.village) &&
+            isSamePlaceText(state.location.district, u.district) &&
+            isSamePlaceText(state.location.state, u.state);
+          if (samePlace) {
+            state.location = {
+              ...state.location,
+              ...(u.countryId && !state.location.countryId ? { countryId: u.countryId } : {}),
+              ...(u.stateId && !state.location.stateId ? { stateId: u.stateId } : {}),
+              ...(u.stateCode && !state.location.stateCode ? { stateCode: u.stateCode } : {}),
+              ...(u.districtId && !state.location.districtId ? { districtId: u.districtId } : {}),
+              ...(u.districtCode && !state.location.districtCode
+                ? { districtCode: u.districtCode }
+                : {}),
+              ...(u.villageId && !state.location.villageId ? { villageId: u.villageId } : {}),
+              ...(u.pincode && !state.location.pincode ? { pincode: u.pincode } : {}),
+            };
+            saveWeatherLocationStorage(state.location);
+          }
+          return;
+        }
+
+        const nextLabel = formatLocationLabel({
+          village: u.village,
+          district: u.district,
+          state: u.state,
+          country: u.country,
+          latitude: hasCoords ? u.latitude : undefined,
+          longitude: hasCoords ? u.longitude : undefined,
+        });
+
+        const nextLoc: WeatherLocation = {
+          latitude: hasCoords ? u.latitude! : state.location.latitude,
+          longitude: hasCoords ? u.longitude! : state.location.longitude,
+          label: nextLabel,
+          country: u.country,
+          countryId: u.countryId,
+          state: u.state,
+          stateId: u.stateId,
+          stateCode: u.stateCode,
+          district: u.district,
+          districtId: u.districtId,
+          districtCode: u.districtCode,
+          village: u.village,
+          villageId: u.villageId,
+          pincode: u.pincode,
+          source: 'profile',
+        };
+
+        state.location = nextLoc;
+        if (hasCoords) {
+          state.pendingAddressQuery = null;
+        } else {
+          state.pendingAddressQuery = [u.village, u.district, u.state, u.pincode, u.country || 'India']
+            .filter(Boolean)
+            .join(', ');
+          state.lastGeocodedAddressKey = null;
+        }
+        saveWeatherLocationStorage(nextLoc);
+      })
+      .addCase(fetchUserProfile.fulfilled, (state, action) => {
+        const u = action.payload.user;
+        const hasProfileAddress = Boolean(u.village || u.district || u.state);
+        const hasCoords =
+          typeof u.latitude === 'number' &&
+          Number.isFinite(u.latitude) &&
+          typeof u.longitude === 'number' &&
+          Number.isFinite(u.longitude);
+
+        if (!hasProfileAddress && !hasCoords) return;
+
+        const samePlace =
+          isSamePlaceText(state.location.village, u.village) &&
+          isSamePlaceText(state.location.district, u.district) &&
+          isSamePlaceText(state.location.state, u.state);
+
+        if (
+          state.location.source === 'default' ||
+          state.location.source === 'profile'
         ) {
           const nextLoc: WeatherLocation = {
-            latitude: u.latitude,
-            longitude: u.longitude,
+            latitude: hasCoords ? u.latitude! : state.location.latitude,
+            longitude: hasCoords ? u.longitude! : state.location.longitude,
             label: formatLocationLabel({
               village: u.village,
               district: u.district,
               state: u.state,
               country: u.country,
-              latitude: u.latitude,
-              longitude: u.longitude,
+              latitude: hasCoords ? u.latitude : undefined,
+              longitude: hasCoords ? u.longitude : undefined,
             }),
             country: u.country,
             countryId: u.countryId,
@@ -1109,7 +1215,20 @@ const weatherSlice = createSlice({
             source: 'profile',
           };
           state.location = nextLoc;
-          state.pendingAddressQuery = null;
+          if (hasCoords) {
+            state.pendingAddressQuery = null;
+          } else if (!samePlace) {
+            state.pendingAddressQuery = [
+              u.village,
+              u.district,
+              u.state,
+              u.pincode,
+              u.country || 'India',
+            ]
+              .filter(Boolean)
+              .join(', ');
+            state.lastGeocodedAddressKey = null;
+          }
           saveWeatherLocationStorage(nextLoc);
         }
       })

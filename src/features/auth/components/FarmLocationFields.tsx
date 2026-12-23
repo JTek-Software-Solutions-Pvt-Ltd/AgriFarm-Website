@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MapPin } from 'lucide-react';
 import {
   LocationDistrictItem,
@@ -84,6 +84,12 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
       items: LocationVillageItem[];
     }>({ items: [] });
     const [villagesLoading, setVillagesLoading] = useState(false);
+    const [pincodeTriggered, setPincodeTriggered] = useState(false);
+    const villagesFetchKeyRef = useRef<string>('');
+    const statesListRef = useRef<LocationStateItem[]>([]);
+    const onPatchRef = useRef(onPatch);
+    statesListRef.current = statesList;
+    onPatchRef.current = onPatch;
 
     const districtsList = districtsState.items;
     const villagesList = villagesState.items;
@@ -221,29 +227,96 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
       return /^\d{6}$/.test(pin) ? pin : undefined;
     }, [value.pincode]);
 
-    // Fetch live Villages list when districtId or 6-digit pincode changes
+    // Fetch live Villages when districtId or 6-digit pincode changes; auto-fill state & district on pincode lookup
     useEffect(() => {
       if (!value.districtId && !validPincode) {
+        villagesFetchKeyRef.current = '';
         setVillagesState({ items: [] });
         setVillagesLoading(false);
         return;
       }
+
+      const lookupByPincodeOnly =
+        Boolean(validPincode) && (pincodeTriggered || !value.districtId);
+      const fetchKey = lookupByPincodeOnly
+        ? `pin:${validPincode}`
+        : `dist:${value.districtId || ''}|pin:${validPincode || ''}`;
+
+      if (!pincodeTriggered && villagesFetchKeyRef.current === fetchKey) {
+        return;
+      }
+
       const targetStateId = value.stateId;
       const targetDistrictId = value.districtId;
       const targetPincode = validPincode;
       const controller = new AbortController();
-      setVillagesState({ items: [] });
       setVillagesLoading(true);
+      if (!lookupByPincodeOnly) {
+        setVillagesState({ items: [] });
+      }
+
       fetchVillageListApi(
-        {
-          stateId: targetStateId,
-          districtId: targetDistrictId,
-          pincode: targetPincode,
-        },
+        lookupByPincodeOnly
+          ? { pincode: targetPincode }
+          : {
+              stateId: targetStateId,
+              districtId: targetDistrictId,
+              pincode: targetPincode,
+            },
         controller.signal
       )
         .then((list) => {
-          if (!controller.signal.aborted) {
+          if (controller.signal.aborted) return;
+
+          if (lookupByPincodeOnly && list.length > 0) {
+            const first =
+              list.find(
+                (v) => v.state_id || v.state_name || v.district_id || v.district_name
+              ) || list[0];
+            const currentStates = statesListRef.current;
+            const matchedState =
+              (first.state_id && first.state_id > 0
+                ? currentStates.find((s) => s.id === first.state_id)
+                : undefined) || matchLocationByName(currentStates, first.state_name || undefined);
+            const resolvedStateId =
+              matchedState?.id ??
+              (first.state_id && first.state_id > 0 ? first.state_id : targetStateId);
+            const resolvedStateName =
+              matchedState?.name || first.state_name || value.stateName || '';
+            const resolvedDistrictId =
+              first.district_id && first.district_id > 0
+                ? first.district_id
+                : targetDistrictId;
+            const resolvedDistrictName =
+              first.district_name || value.districtName || '';
+
+            villagesFetchKeyRef.current = `dist:${resolvedDistrictId || ''}|pin:${targetPincode || ''}`;
+            setVillagesState({
+              stateId: resolvedStateId,
+              districtId: resolvedDistrictId,
+              pincode: targetPincode,
+              items: list,
+            });
+
+            const patch: Partial<FarmLocationValue> = {};
+            if (resolvedStateId) patch.stateId = resolvedStateId;
+            if (resolvedStateName) patch.stateName = resolvedStateName;
+            if (resolvedDistrictId) patch.districtId = resolvedDistrictId;
+            if (resolvedDistrictName) patch.districtName = resolvedDistrictName;
+
+            if (list.length === 1) {
+              patch.villageId = list[0].id;
+              patch.villageName = list[0].name;
+            } else if (!value.villageId || !list.some((v) => v.id === value.villageId)) {
+              patch.villageId = undefined;
+              patch.villageName = '';
+            }
+
+            if (Object.keys(patch).length > 0) {
+              onPatchRef.current(patch);
+            }
+          } else {
+            villagesFetchKeyRef.current = fetchKey;
             setVillagesState({
               stateId: targetStateId,
               districtId: targetDistrictId,
@@ -251,15 +324,23 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
               items: list,
             });
           }
+
+          if (pincodeTriggered) {
+            setPincodeTriggered(false);
+          }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
+            villagesFetchKeyRef.current = fetchKey;
             setVillagesState({
               stateId: targetStateId,
               districtId: targetDistrictId,
               pincode: targetPincode,
               items: [],
             });
+            if (pincodeTriggered) {
+              setPincodeTriggered(false);
+            }
           }
         })
         .finally(() => {
@@ -268,7 +349,8 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
           }
         });
       return () => controller.abort();
-    }, [validPincode, value.districtId, value.stateId]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pincodeTriggered, validPincode, value.districtId, value.stateId]);
 
     // Auto-resolve villageId / villageName or clear stale villageId not belonging to the selected district
     useEffect(() => {
@@ -339,6 +421,7 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
 
     const handleResetToFarmerAddress = useCallback(() => {
       if (!defaultFarmerLocation) return;
+      setPincodeTriggered(false);
       onPatch(createFarmLocationFromFarmer(defaultFarmerLocation));
     }, [defaultFarmerLocation, onPatch]);
 
@@ -354,7 +437,7 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold text-[#14382d]">
             <MapPin className="w-3.5 h-3.5 text-[#175638] shrink-0" />
-            <span>Farm / Crop Location</span>
+            <span>Farm Location</span>
           </div>
           {hasFarmerDefault && (
             <button
@@ -380,6 +463,7 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
               value={value.stateId ?? ''}
               disabled={statesLoading && statesList.length === 0}
               onChange={(e) => {
+                setPincodeTriggered(false);
                 const nextId = e.target.value ? Number(e.target.value) : undefined;
                 const found = statesList.find((s) => s.id === nextId);
                 onPatch({
@@ -416,6 +500,7 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
               value={value.districtId ?? ''}
               disabled={!value.stateId || (districtsLoading && districtsList.length === 0)}
               onChange={(e) => {
+                setPincodeTriggered(false);
                 const nextId = e.target.value ? Number(e.target.value) : undefined;
                 const found = districtsList.find((d) => d.id === nextId);
                 onPatch({
@@ -454,6 +539,7 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
               value={value.villageId ?? ''}
               disabled={(!value.districtId && !validPincode) || (villagesLoading && villagesList.length === 0)}
               onChange={(e) => {
+                setPincodeTriggered(false);
                 const nextId = e.target.value ? Number(e.target.value) : undefined;
                 const found = villagesList.find((v) => v.id === nextId);
                 onPatch({
@@ -496,7 +582,15 @@ export const FarmLocationFields: React.FC<FarmLocationFieldsProps> = memo(
               inputMode="numeric"
               maxLength={6}
               value={value.pincode}
-              onChange={(e) => onPatch({ pincode: sanitizeDigitsInput(e.target.value, 6) })}
+              onChange={(e) => {
+                const nextPin = sanitizeDigitsInput(e.target.value, 6);
+                onPatch({ pincode: nextPin });
+                if (/^\d{6}$/.test(nextPin)) {
+                  setPincodeTriggered(true);
+                } else {
+                  setPincodeTriggered(false);
+                }
+              }}
               placeholder="e.g. 751001"
               className={`${controlClasses} tabular-nums`}
             />

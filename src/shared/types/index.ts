@@ -811,7 +811,15 @@ export interface FarmRecord {
   user_id?: number;
   farm_name: string;
   farm_holding: string | null;
+  farm_holding_decimal?: number | null;
   farm_holding_unit: string;
+  state_id?: number | null;
+  state?: string | null;
+  district_id?: number | null;
+  district?: string | null;
+  village_id?: number | null;
+  village?: string | null;
+  pincode?: string | null;
   farm_status?: number;
   created_at?: string;
   updated_at?: string;
@@ -820,23 +828,43 @@ export interface FarmRecord {
 export interface AddFarmPayload {
   farm_name: string;
   farm_holding: number;
+  farm_holding_decimal?: number;
   farm_holding_unit?: string;
+  state_id?: number;
+  district_id?: number;
+  village_id?: number;
+  pincode?: string;
+  state_name?: string;
+  district_name?: string;
+  village_name?: string;
 }
 
 export interface UpdateFarmPayload {
   farm_id: number;
   farm_name: string;
   farm_holding: number;
+  farm_holding_decimal?: number;
   farm_holding_unit?: string;
+  state_id?: number;
+  district_id?: number;
+  village_id?: number;
+  pincode?: string;
+  state_name?: string;
+  district_name?: string;
+  village_name?: string;
 }
 
 export interface FarmingDetailRecord {
   id: number;
   farm_id?: number;
   farm_name?: string;
+  total_farm_holding?: number | null;
+  total_farm_holding_decimal?: number | null;
+  farm_holding_unit?: string;
   crop_id: number;
   crop_name: string;
   farm_holding: string;
+  farm_holding_decimal?: number | null;
   crop_variety: string;
   cultivation_start_date: string;
   expected_harvest_date: string;
@@ -861,10 +889,6 @@ export interface FarmingDetailRecord {
 export interface AddFarmingDetailPayload {
   farm_id: number;
   crop_id: number;
-  state_id?: number;
-  district_id?: number;
-  village_id?: number;
-  pincode?: string;
   crop_variety?: string;
   cultivation_start_date?: string;
   expected_harvest_date?: string;
@@ -874,24 +898,18 @@ export interface AddFarmingDetailPayload {
   sowing_method?: string;
   water_source?: string;
   farm_holding?: number;
+  farm_holding_decimal?: number;
   agriculture_year?: string;
   season?: string;
   primary_crop?: number;
   crop_category?: string;
   farm_name?: string;
-  state_name?: string;
-  district_name?: string;
-  village_name?: string;
 }
 
 export interface UpdateFarmingDetailPayload {
   id: number;
   farm_id?: number;
   crop_id?: number;
-  state_id?: number;
-  district_id?: number;
-  village_id?: number;
-  pincode?: string;
   crop_variety?: string;
   cultivation_start_date?: string;
   expected_harvest_date?: string;
@@ -901,14 +919,12 @@ export interface UpdateFarmingDetailPayload {
   sowing_method?: string;
   water_source?: string;
   farm_holding?: number;
+  farm_holding_decimal?: number;
   agriculture_year?: string;
   season?: string;
   primary_crop?: number;
   crop_category?: string;
   farm_name?: string;
-  state_name?: string;
-  district_name?: string;
-  village_name?: string;
 }
 
 export interface CropRecommendRequest {

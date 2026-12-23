@@ -4,15 +4,17 @@
  */
 
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { ActiveTab, FarmingDetailRecord } from '../../../shared/types';
+import { ActiveTab, AddFarmPayload, FarmingDetailRecord, UpdateFarmPayload } from '../../../shared/types';
 import { useTranslation } from '../../../shared/i18n';
 import { useAppDispatch, useAppSelector } from '../../../app/store/hooks';
 import { setAddFarmModalOpen } from '../../../app/store/uiSlice';
 import {
   AddFarmModal,
+  addFarm,
   computeFarmCropAllocation,
   computeFarmHoldingSync,
   decodeJwtPayload,
+  deleteFarm,
   deleteFarmingDetail,
   fetchCropList,
   fetchFarmingDetails,
@@ -20,6 +22,7 @@ import {
   formatHoldingNumericString,
   getExistingFarmerCrops,
   openAuthModal,
+  ProfileFarmsSection,
   resolveNumericUserId,
   resolvePrimaryCropId,
   roundHoldingAcres,
@@ -29,6 +32,7 @@ import {
   selectFarmsUi,
   selectIsAuthenticated,
   selectProfileUi,
+  updateFarm,
 } from '../../auth';
 import { CropRecommendationsSection } from '../components/CropRecommendationsSection';
 import { useCropRecommendations } from '../hooks/useCropRecommendations';
@@ -98,6 +102,9 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
     farmsLoaded,
     farmsLoading,
     farmsError,
+    addingFarm,
+    updatingFarmId,
+    deletingFarmId,
     farmingDetailsLoaded,
     farmingDetailsLoading,
     farmingDetailsError,
@@ -180,6 +187,50 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
         farmAllocations.reduce((sum, alloc) => sum + alloc.farmCapacity, 0)
       ),
     [farmAllocations]
+  );
+
+  const handleAddFarm = useCallback(
+    (payload: AddFarmPayload) => dispatch(addFarm(payload)).unwrap(),
+    [dispatch]
+  );
+
+  const handleUpdateFarm = useCallback(
+    (payload: UpdateFarmPayload) => dispatch(updateFarm(payload)).unwrap(),
+    [dispatch]
+  );
+
+  const handleDeleteFarm = useCallback(
+    (farmId: number) => dispatch(deleteFarm(farmId)).unwrap(),
+    [dispatch]
+  );
+
+  const handleRefreshFarms = useCallback(() => {
+    dispatch(fetchFarms({ force: true }));
+  }, [dispatch]);
+
+  const handleGoToProfile = useCallback(() => {
+    setActiveTab('profile');
+  }, [setActiveTab]);
+
+  const defaultFarmerLocation = useMemo(
+    () => ({
+      stateId: user?.stateId,
+      stateName: user?.state,
+      districtId: user?.districtId,
+      districtName: user?.district,
+      villageId: user?.villageId,
+      villageName: user?.village,
+      pincode: user?.pincode,
+    }),
+    [
+      user?.district,
+      user?.districtId,
+      user?.pincode,
+      user?.state,
+      user?.stateId,
+      user?.village,
+      user?.villageId,
+    ]
   );
 
   const [selectedFarmFilterId, setSelectedFarmFilterId] = useState<number | null>(null);
@@ -545,8 +596,10 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
           {isAuthenticated ? (
             <button
               type="button"
+              disabled={farms.length === 0}
+              title={farms.length === 0 ? 'Add a farm first before adding a crop' : 'Add a crop'}
               onClick={() => dispatch(setAddFarmModalOpen(true))}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0c2a1f] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5 text-[#e5b54f]" />
               <span>Add Crop</span>
@@ -563,6 +616,30 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
           )}
         </div>
       </div>
+
+      {/* Add / Edit / Delete Farms directly inside My Crops */}
+      {isAuthenticated && user && (
+        <div id="mycrops-farms-section">
+          <ProfileFarmsSection
+            farms={farms}
+            farmingDetails={user.farmingDetails}
+            farmsLoading={farmsLoading}
+            addingFarm={addingFarm}
+            updatingFarmId={updatingFarmId}
+            deletingFarmId={deletingFarmId}
+            farmsError={farmsError}
+            savedProfileHolding={user.holding || ''}
+            draftProfileHolding={user.holding || ''}
+            defaultFarmerLocation={defaultFarmerLocation}
+            onAddFarm={handleAddFarm}
+            onUpdateFarm={handleUpdateFarm}
+            onDeleteFarm={handleDeleteFarm}
+            onRefreshFarms={handleRefreshFarms}
+            onNavigateToProfile={handleGoToProfile}
+            compact
+          />
+        </div>
+      )}
 
       {/* My Farms & Cultivated Crops Switcher (GET /api/crop/farmList + GET /api/crop/farmingDetails) */}
       {isAuthenticated && (
@@ -609,8 +686,10 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
 
               <button
                 type="button"
+                disabled={farms.length === 0}
+                title={farms.length === 0 ? 'Add a farm first before adding a crop' : 'Add a crop'}
                 onClick={() => dispatch(setAddFarmModalOpen(true))}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-[#f8faf7] hover:bg-[#edf5ee] text-[11px] font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-[#f8faf7] hover:bg-[#edf5ee] disabled:opacity-50 disabled:cursor-not-allowed text-[11px] font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3 h-3 text-[#175638]" />
                 <span>Add Crop</span>
@@ -721,10 +800,15 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
                           : '—'
                       }`
                     : '';
+                const linkedFarm = plot.farm_id ? farmById.get(plot.farm_id) : undefined;
+                const resolvedVillage = linkedFarm?.village || plot.village_name;
+                const resolvedDistrict = linkedFarm?.district || plot.district_name;
+                const resolvedState = linkedFarm?.state || plot.state_name;
+                const resolvedPincode = linkedFarm?.pincode || plot.pincode;
                 const plotLocation =
-                  [plot.village_name, plot.district_name, plot.state_name]
+                  [resolvedVillage, resolvedDistrict, resolvedState]
                     .filter(Boolean)
-                    .join(', ') || (plot.pincode ? `Pincode ${plot.pincode}` : '');
+                    .join(', ') || (resolvedPincode ? `Pincode ${resolvedPincode}` : '');
                 return (
                   <div
                     key={`mycrops-plot-${plot.id}`}
@@ -850,17 +934,38 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
               })}
             </div>
           ) : farms.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#cde1d2] bg-[#f8faf7] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <span className="text-slate-600">
-                No farms registered yet. Set your holding and add a farm in Profile first, then add cultivated crops here.
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveTab('profile')}
-                className="px-3 py-1.5 rounded-lg bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold cursor-pointer shrink-0"
-              >
-                Go to Profile
-              </button>
+            <div className="space-y-2">
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-amber-950 font-medium">
+                  No farms registered yet. You cannot add a crop without a farm — please add a farm in the My Farms section above first.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    document.getElementById('mycrops-farms-section')?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-semibold cursor-pointer shrink-0"
+                >
+                  Add Farm Above
+                </button>
+              </div>
+              <div className="rounded-xl border border-dashed border-[#cde1d2] bg-[#f8faf7] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-slate-600">
+                  No cultivated crops added yet. Once you add a farm, you can add your crops here.
+                </span>
+                <button
+                  type="button"
+                  disabled
+                  title="Add a farm first before adding a crop"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#113e2e] opacity-50 cursor-not-allowed text-white text-xs font-semibold shrink-0"
+                >
+                  <Plus className="w-3 h-3 text-[#e5b54f]" />
+                  <span>Add Crop</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-[#cde1d2] bg-[#f8faf7] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -956,17 +1061,25 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
               <div className="p-3.5 rounded-xl bg-[#f8faf7] border border-[#e5ebe7] flex items-center justify-between gap-3">
                 <div className="text-xs text-slate-600">
                   {isAuthenticated
-                    ? 'Add a crop to view crop-specific advisories and mandi prices.'
+                    ? farms.length === 0
+                      ? 'Add a farm first, then add a crop to view crop-specific advisories and mandi prices.'
+                      : 'Add a crop to view crop-specific advisories and mandi prices.'
                     : 'Sign in to view your registered crops.'}
                 </div>
                 <button
                   type="button"
+                  disabled={isAuthenticated && farms.length === 0}
+                  title={
+                    isAuthenticated && farms.length === 0
+                      ? 'Add a farm first before adding a crop'
+                      : undefined
+                  }
                   onClick={() =>
                     isAuthenticated
                       ? dispatch(setAddFarmModalOpen(true))
                       : dispatch(openAuthModal())
                   }
-                  className="px-3 py-1.5 rounded-lg bg-[#113e2e] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-[#113e2e] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {isAuthenticated ? 'Add Crop' : t('auth.signIn')}
                 </button>

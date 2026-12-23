@@ -20,7 +20,6 @@ import {
 import {
   openLocationModal,
   selectWeatherLocationLabel,
-  selectWeatherUi,
 } from '../../features/weather';
 import {
   Globe,
@@ -59,7 +58,6 @@ export const Header: React.FC<HeaderProps> = memo(({
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
   const weatherLocationLabel = useAppSelector(selectWeatherLocationLabel);
-  const { location: weatherLocation } = useAppSelector(selectWeatherUi);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -291,14 +289,7 @@ export const Header: React.FC<HeaderProps> = memo(({
                     <div className="flex justify-between py-1 px-2 rounded-lg bg-[#f8faf8]">
                       <span className="text-slate-500">Location:</span>
                       <span className="font-bold text-emerald-700 truncate max-w-[140px]">
-                        {[
-                          weatherLocation.district || user.district,
-                          weatherLocation.state || user.state,
-                        ]
-                          .filter(Boolean)
-                          .join(', ') ||
-                          weatherLocationLabel ||
-                          user.location}
+                        {weatherLocationLabel || user.location}
                       </span>
                     </div>
                     <div className="flex justify-between py-1 px-2 rounded-lg bg-[#f8faf8]">

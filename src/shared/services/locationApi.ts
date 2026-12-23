@@ -105,7 +105,17 @@ function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
 }
 
 function normalizeName(raw?: string | null): string {
-  return (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\(og\)\s*/g, ' ')
+    .replace(/\b(district|dt\.?)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function compactName(raw?: string | null): string {
+  return normalizeName(raw).replace(/[^a-z0-9]/g, '');
 }
 
 export function matchLocationByName<T extends { id: number; name: string }>(
@@ -113,14 +123,26 @@ export function matchLocationByName<T extends { id: number; name: string }>(
   name?: string | null
 ): T | undefined {
   const target = normalizeName(name);
+  const targetCompact = compactName(name);
   if (!target || items.length === 0) return undefined;
 
   const exact = items.find((item) => normalizeName(item.name) === target);
   if (exact) return exact;
 
+  if (targetCompact) {
+    const exactCompact = items.find((item) => compactName(item.name) === targetCompact);
+    if (exactCompact) return exactCompact;
+  }
+
   return items.find((item) => {
     const candidate = normalizeName(item.name);
-    return candidate.includes(target) || target.includes(candidate);
+    const candidateCompact = compactName(item.name);
+    return (
+      candidate.includes(target) ||
+      target.includes(candidate) ||
+      (targetCompact.length >= 4 &&
+        (candidateCompact.includes(targetCompact) || targetCompact.includes(candidateCompact)))
+    );
   });
 }
 
@@ -280,12 +302,39 @@ async function fetchVillageListRaw(params: {
             : '';
       if (!Number.isFinite(id) || id <= 0 || !villageName) return null;
 
+      const rawStateId = item?.state_id ?? item?.stateId;
+      const parsedStateId =
+        rawStateId !== null && rawStateId !== undefined && rawStateId !== ''
+          ? Number(rawStateId)
+          : NaN;
+      const rawDistrictId = item?.district_id ?? item?.districtId;
+      const parsedDistrictId =
+        rawDistrictId !== null && rawDistrictId !== undefined && rawDistrictId !== ''
+          ? Number(rawDistrictId)
+          : NaN;
+      const stateName =
+        typeof item?.state_name === 'string' && item.state_name.trim()
+          ? item.state_name.trim()
+          : typeof item?.state === 'string' && item.state.trim()
+            ? item.state.trim()
+            : null;
+      const districtName =
+        typeof item?.district_name === 'string' && item.district_name.trim()
+          ? item.district_name.trim()
+          : typeof item?.district === 'string' && item.district.trim()
+            ? item.district.trim()
+            : null;
+
       return {
         id,
-        district_id: Number(item?.district_id) || params.districtId || 0,
-        state_id: Number.isFinite(Number(item?.state_id))
-          ? Number(item.state_id)
-          : params.stateId,
+        district_id:
+          Number.isFinite(parsedDistrictId) && parsedDistrictId > 0
+            ? Math.trunc(parsedDistrictId)
+            : params.districtId || 0,
+        state_id:
+          Number.isFinite(parsedStateId) && parsedStateId > 0
+            ? Math.trunc(parsedStateId)
+            : params.stateId,
         name: villageName,
         village_name: villageName,
         village_lgd_code: Number.isFinite(Number(item?.village_lgd_code))
@@ -300,9 +349,8 @@ async function fetchVillageListRaw(params: {
           item?.pincode !== null && item?.pincode !== undefined
             ? String(item.pincode).trim() || null
             : null,
-        district_name:
-          typeof item?.district_name === 'string' ? item.district_name.trim() : null,
-        state_name: typeof item?.state_name === 'string' ? item.state_name.trim() : null,
+        district_name: districtName,
+        state_name: stateName,
       };
     })
     .filter((item: LocationVillageItem | null): item is LocationVillageItem => item !== null)

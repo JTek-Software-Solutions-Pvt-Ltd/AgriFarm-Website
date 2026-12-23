@@ -12,6 +12,7 @@ import {
 } from '../../../shared/types';
 import { PUBLIC_PLATFORM_ASSETS } from '../../../shared/data/mockData';
 import { API_BASE_URL, BACKEND_ORIGIN, DEFAULT_API_HEADERS } from '../../../shared/config/api';
+import { combineHoldingParts } from '../utils/farmingSync';
 import { JwtPayload } from '../utils/jwt';
 
 export const AUTH_API_BASE_URL = API_BASE_URL;
@@ -593,13 +594,50 @@ export function normalizeFarmingDetailRecord(raw: any): FarmingDetailRecord | nu
       ? Math.trunc(Number(primaryCropRaw))
       : undefined;
 
+  const combinedCropHolding = combineHoldingParts(raw.farm_holding, raw.farm_holding_decimal);
+  const holdingDecimalRaw = raw.farm_holding_decimal ?? raw.farmHoldingDecimal;
+  const holdingDecimal =
+    holdingDecimalRaw !== null &&
+    holdingDecimalRaw !== undefined &&
+    holdingDecimalRaw !== '' &&
+    Number.isFinite(Number(holdingDecimalRaw))
+      ? Math.max(0, Math.min(99, Math.trunc(Number(holdingDecimalRaw))))
+      : undefined;
+  const totalFarmHoldingRaw = raw.total_farm_holding ?? raw.totalFarmHolding;
+  const totalFarmHolding =
+    totalFarmHoldingRaw !== null &&
+    totalFarmHoldingRaw !== undefined &&
+    totalFarmHoldingRaw !== '' &&
+    Number.isFinite(Number(totalFarmHoldingRaw))
+      ? Math.trunc(Number(totalFarmHoldingRaw))
+      : undefined;
+  const totalFarmHoldingDecRaw =
+    raw.total_farm_holding_decimal ?? raw.totalFarmHoldingDecimal;
+  const totalFarmHoldingDec =
+    totalFarmHoldingDecRaw !== null &&
+    totalFarmHoldingDecRaw !== undefined &&
+    totalFarmHoldingDecRaw !== '' &&
+    Number.isFinite(Number(totalFarmHoldingDecRaw))
+      ? Math.max(0, Math.min(99, Math.trunc(Number(totalFarmHoldingDecRaw))))
+      : undefined;
+  const farmHoldingUnit = toText(raw.farm_holding_unit ?? raw.farmHoldingUnit);
+
   return {
     id: Math.trunc(idNum),
     ...(farmId ? { farm_id: farmId } : {}),
     ...(farmName ? { farm_name: farmName } : {}),
+    ...(totalFarmHolding !== undefined ? { total_farm_holding: totalFarmHolding } : {}),
+    ...(totalFarmHoldingDec !== undefined
+      ? { total_farm_holding_decimal: totalFarmHoldingDec }
+      : {}),
+    ...(farmHoldingUnit ? { farm_holding_unit: farmHoldingUnit } : {}),
     crop_id: Math.trunc(cropIdNum),
     crop_name: toText(raw.crop_name ?? raw.farming_crop),
-    farm_holding: toText(raw.farm_holding),
+    farm_holding:
+      combinedCropHolding !== null && combinedCropHolding > 0
+        ? String(combinedCropHolding)
+        : toText(raw.farm_holding),
+    ...(holdingDecimal !== undefined ? { farm_holding_decimal: holdingDecimal } : {}),
     crop_variety: toText(raw.crop_variety),
     cultivation_start_date: formatDate(raw.cultivation_start_date),
     expected_harvest_date: formatDate(raw.expected_harvest_date),
@@ -648,10 +686,32 @@ export function normalizeFarmRecord(raw: any): FarmRecord | null {
   }
 
   const rawHolding = raw.farm_holding ?? raw.farmHolding;
+  const rawHoldingDec = raw.farm_holding_decimal ?? raw.farmHoldingDecimal;
+  const combinedHolding = combineHoldingParts(rawHolding, rawHoldingDec);
   const holdingStr =
-    rawHolding !== null && rawHolding !== undefined && String(rawHolding).trim() !== ''
-      ? String(rawHolding).trim()
+    combinedHolding !== null && combinedHolding > 0
+      ? String(combinedHolding)
+      : rawHolding !== null && rawHolding !== undefined && String(rawHolding).trim() !== ''
+        ? String(rawHolding).trim()
+        : null;
+  const holdingDecimal =
+    rawHoldingDec !== null &&
+    rawHoldingDec !== undefined &&
+    rawHoldingDec !== '' &&
+    Number.isFinite(Number(rawHoldingDec))
+      ? Math.max(0, Math.min(99, Math.trunc(Number(rawHoldingDec))))
       : null;
+
+  const parseOptInt = (val: unknown): number | null => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
+  };
+  const parseOptStr = (val: unknown): string | null => {
+    if (val === null || val === undefined) return null;
+    const s = String(val).trim();
+    return s || null;
+  };
 
   const unit =
     typeof raw.farm_holding_unit === 'string' && raw.farm_holding_unit.trim()
@@ -665,7 +725,15 @@ export function normalizeFarmRecord(raw: any): FarmRecord | null {
       : {}),
     farm_name: farmName,
     farm_holding: holdingStr,
+    farm_holding_decimal: holdingDecimal,
     farm_holding_unit: unit,
+    state_id: parseOptInt(raw.state_id ?? raw.stateId),
+    state: parseOptStr(raw.state ?? raw.state_name ?? raw.stateName),
+    district_id: parseOptInt(raw.district_id ?? raw.districtId),
+    district: parseOptStr(raw.district ?? raw.district_name ?? raw.districtName),
+    village_id: parseOptInt(raw.village_id ?? raw.villageId),
+    village: parseOptStr(raw.village ?? raw.village_name ?? raw.villageName),
+    pincode: parseOptStr(raw.pincode ?? raw.pin_code ?? raw.postal_code),
     ...(Number.isFinite(Number(raw.farm_status))
       ? { farm_status: Number(raw.farm_status) }
       : {}),

@@ -63,6 +63,62 @@ export function roundHoldingAcres(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+export const FARM_HOLDING_UNIT_OPTIONS = [
+  'Acre',
+  'Cent',
+  'Gunta',
+  'Hectare',
+  'Bigha',
+  'Kattha',
+  'Kanal',
+  'Marla',
+  'Sq. Yard',
+  'Sq. Meter',
+  'Sq. Feet',
+] as const;
+
+const HOLDING_UNIT_TO_ACRES: Record<string, number> = {
+  acre: 1,
+  acres: 1,
+  ac: 1,
+  cent: 0.01,
+  cents: 0.01,
+  sent: 0.01,
+  gunta: 0.025,
+  guntas: 0.025,
+  kunta: 0.025,
+  hectare: 2.47105,
+  hectares: 2.47105,
+  ha: 2.47105,
+  bigha: 0.625,
+  kattha: 0.03125,
+  katha: 0.03125,
+  kanal: 0.125,
+  marla: 0.00625,
+  'sq. yard': 1 / 4840,
+  'sq yard': 1 / 4840,
+  'sq. meter': 1 / 4046.8564,
+  'sq meter': 1 / 4046.8564,
+  'sq. feet': 1 / 43560,
+  'sq feet': 1 / 43560,
+};
+
+export function isAcreUnit(unit?: string | null): boolean {
+  const normalized = (unit || 'Acre').trim().toLowerCase();
+  return normalized === '' || normalized === 'acre' || normalized === 'acres' || normalized === 'ac';
+}
+
+export function convertHoldingToAcres(
+  raw?: string | number | null,
+  unit?: string | null
+): number {
+  const amount = parseHoldingAcres(raw);
+  if (amount <= 0) return 0;
+  const normalizedUnit = (unit || 'Acre').trim().toLowerCase();
+  const factor = HOLDING_UNIT_TO_ACRES[normalizedUnit] ?? 1;
+  return roundHoldingAcres(amount * factor);
+}
+
 export function parseHoldingAcres(raw?: string | number | null): number {
   if (raw === null || raw === undefined) return 0;
   const cleaned = String(raw)
@@ -77,6 +133,54 @@ export function formatHoldingNumericString(acres: number): string {
   const rounded = roundHoldingAcres(acres);
   if (rounded <= 0) return '';
   return String(rounded);
+}
+
+/**
+ * Splits a decimal acre value (e.g. 5.5) into API integer parts:
+ * { farm_holding: 5, farm_holding_decimal: 50 }.
+ */
+export function splitHoldingParts(value: string | number): {
+  farm_holding: number;
+  farm_holding_decimal: number;
+} {
+  const parsed = typeof value === 'number' ? value : parseHoldingAcres(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return { farm_holding: 0, farm_holding_decimal: 0 };
+  }
+  const totalHundredths = Math.round(parsed * 100);
+  return {
+    farm_holding: Math.floor(totalHundredths / 100),
+    farm_holding_decimal: totalHundredths % 100,
+  };
+}
+
+/**
+ * Combines API integer farm_holding and farm_holding_decimal (0-99) back into a decimal acre value.
+ */
+export function combineHoldingParts(
+  wholeRaw?: string | number | null,
+  decimalRaw?: string | number | null
+): number | null {
+  const hasWhole =
+    wholeRaw !== null && wholeRaw !== undefined && String(wholeRaw).trim() !== '';
+  const hasDec =
+    decimalRaw !== null && decimalRaw !== undefined && String(decimalRaw).trim() !== '';
+  if (!hasWhole && !hasDec) return null;
+
+  const wholeNum = hasWhole
+    ? Number(String(wholeRaw).replace(/\s*(acres?|ac)\s*$/i, '').trim())
+    : 0;
+  const decNum = hasDec ? Number(String(decimalRaw).trim()) : 0;
+
+  if (!Number.isFinite(wholeNum) && !Number.isFinite(decNum)) return null;
+  const safeWhole = Number.isFinite(wholeNum) && wholeNum >= 0 ? wholeNum : 0;
+  const safeDec =
+    Number.isFinite(decNum) && decNum > 0 ? Math.min(99, Math.trunc(decNum)) : 0;
+
+  if (safeDec > 0) {
+    return roundHoldingAcres(Math.trunc(safeWhole) + safeDec / 100);
+  }
+  return roundHoldingAcres(safeWhole);
 }
 
 /**
@@ -176,7 +280,7 @@ export function computeFarmAllocationSummary(
   let farmsWithHoldingCount = 0;
 
   for (const farm of farms) {
-    const acres = parseHoldingAcres(farm.farm_holding);
+    const acres = convertHoldingToAcres(farm.farm_holding, farm.farm_holding_unit);
     if (acres > 0) {
       farmsWithHoldingCount += 1;
       allocatedFarmsHolding = roundHoldingAcres(allocatedFarmsHolding + acres);
@@ -206,7 +310,7 @@ export function computeFarmCropAllocation(
   farm: FarmRecord,
   farmingDetails: FarmingDetailRecord[] = []
 ): FarmCropAllocationSummary {
-  const farmCapacity = parseHoldingAcres(farm.farm_holding);
+  const farmCapacity = convertHoldingToAcres(farm.farm_holding, farm.farm_holding_unit);
   let cultivatedAcres = 0;
   let cropCount = 0;
 

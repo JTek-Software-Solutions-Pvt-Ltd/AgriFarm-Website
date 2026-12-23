@@ -53,6 +53,7 @@ import {
   matchLocationByName,
 } from '../../../shared/services/locationApi';
 import { BACKEND_ORIGIN, apiFetch } from '../../../shared/config/api';
+import { combineHoldingParts, splitHoldingParts } from '../utils/farmingSync';
 
 export type AuthStep = 'mobile' | 'register' | 'otp';
 export type OtpOrigin = 'login' | 'register';
@@ -933,9 +934,18 @@ export const saveUserProfile = createAsyncThunk<
       const nextVillage = hasVillageOverride
         ? localOverrides?.village?.trim() || undefined
         : apiPayload.village?.trim() || serverProfile?.village || baseUser?.village;
-      const nextDistrict = serverProfile?.district || apiPayload.district.trim();
-      const nextState = serverProfile?.state || apiPayload.state.trim();
-      const nextCountry = serverProfile?.country || apiPayload.country.trim() || 'India';
+      const hasDistrictOverride = Boolean(localOverrides && 'district' in localOverrides);
+      const nextDistrict = hasDistrictOverride
+        ? localOverrides?.district?.trim() || ''
+        : serverProfile?.district || apiPayload.district.trim();
+      const hasStateOverride = Boolean(localOverrides && 'state' in localOverrides);
+      const nextState = hasStateOverride
+        ? localOverrides?.state?.trim() || ''
+        : serverProfile?.state || apiPayload.state.trim();
+      const hasCountryOverride = Boolean(localOverrides && 'country' in localOverrides);
+      const nextCountry = hasCountryOverride
+        ? localOverrides?.country?.trim() || 'India'
+        : serverProfile?.country || apiPayload.country.trim() || 'India';
       const locationParts = [nextVillage, nextDistrict, nextState].filter(Boolean);
 
       const locationChanged =
@@ -1097,32 +1107,37 @@ export const saveUserProfile = createAsyncThunk<
           baseUser?.countryId,
         state: nextState || undefined,
         stateId:
-          localOverrides?.stateId ??
-          serverProfile?.stateId ??
-          apiPayload.state_id ??
-          (locationChanged ? undefined : baseUser?.stateId),
+          localOverrides && 'stateId' in localOverrides
+            ? localOverrides.stateId
+            : serverProfile?.stateId ??
+              apiPayload.state_id ??
+              (locationChanged ? undefined : baseUser?.stateId),
         stateCode:
-          localOverrides?.stateCode ??
-          serverProfile?.stateCode ??
-          apiPayload.state_code ??
-          (locationChanged ? undefined : baseUser?.stateCode),
+          localOverrides && 'stateCode' in localOverrides
+            ? localOverrides.stateCode
+            : serverProfile?.stateCode ??
+              apiPayload.state_code ??
+              (locationChanged ? undefined : baseUser?.stateCode),
         district: nextDistrict || undefined,
         districtId:
-          localOverrides?.districtId ??
-          serverProfile?.districtId ??
-          apiPayload.district_id ??
-          (locationChanged ? undefined : baseUser?.districtId),
+          localOverrides && 'districtId' in localOverrides
+            ? localOverrides.districtId
+            : serverProfile?.districtId ??
+              apiPayload.district_id ??
+              (locationChanged ? undefined : baseUser?.districtId),
         districtCode:
-          localOverrides?.districtCode ??
-          serverProfile?.districtCode ??
-          apiPayload.district_code ??
-          (locationChanged ? undefined : baseUser?.districtCode),
+          localOverrides && 'districtCode' in localOverrides
+            ? localOverrides.districtCode
+            : serverProfile?.districtCode ??
+              apiPayload.district_code ??
+              (locationChanged ? undefined : baseUser?.districtCode),
         village: nextVillage || undefined,
         villageId:
-          localOverrides?.villageId ??
-          serverProfile?.villageId ??
-          apiPayload.village_id ??
-          (locationChanged ? undefined : baseUser?.villageId),
+          localOverrides && 'villageId' in localOverrides
+            ? localOverrides.villageId
+            : serverProfile?.villageId ??
+              apiPayload.village_id ??
+              (locationChanged ? undefined : baseUser?.villageId),
         pincode:
           localOverrides && 'pincode' in localOverrides
             ? localOverrides.pincode?.trim() || undefined
@@ -1194,7 +1209,7 @@ export const syncProfileWithLocation = createAsyncThunk<
     nextState ||
     loc.label.split(',')[0]?.trim() ||
     (!hasAddressParts ? user.district?.trim() || '' : '');
-  const nextPincode = loc.pincode?.trim() || '';
+  let nextPincode = loc.pincode?.trim() || '';
 
   const fallbackCountryIso =
     findCountryByName(nextCountry)?.iso || DEFAULT_COUNTRY_ISO;
@@ -1209,45 +1224,71 @@ export const syncProfileWithLocation = createAsyncThunk<
   let resolvedDistrictCode: string | undefined = loc.districtCode;
   let resolvedVillageId: number | undefined = loc.villageId;
 
-  if (nextCountry.toLowerCase() === 'india' && nextState) {
+  if (nextCountry.toLowerCase() === 'india' && (nextState || (nextPincode && /^\d{6}$/.test(nextPincode)))) {
     try {
-      const states = await fetchStateListApi(1);
-      const matchedState =
-        (resolvedStateId ? states.find((s) => s.id === resolvedStateId) : undefined) ||
-        matchLocationByName(states, nextState);
-      if (matchedState) {
-        resolvedStateId = matchedState.id;
-        resolvedStateCode =
-          typeof matchedState.lgd_code === 'number' &&
-          Number.isInteger(matchedState.lgd_code) &&
-          matchedState.lgd_code > 0
-            ? String(matchedState.lgd_code)
-            : undefined;
-        if (nextDistrict) {
-          const districts = await fetchDistrictListApi(matchedState.id);
-          const matchedDistrict =
-            (resolvedDistrictId
-              ? districts.find((d) => d.id === resolvedDistrictId)
-              : undefined) || matchLocationByName(districts, nextDistrict);
-          if (matchedDistrict) {
-            resolvedDistrictId = matchedDistrict.id;
-            resolvedDistrictCode =
-              typeof matchedDistrict.lgd_code === 'number' &&
-              Number.isInteger(matchedDistrict.lgd_code) &&
-              matchedDistrict.lgd_code > 0
-                ? String(matchedDistrict.lgd_code)
-                : undefined;
-            if (nextVillage && !resolvedVillageId) {
-              const villages = await fetchVillageListApi({
-                stateId: matchedState.id,
-                districtId: matchedDistrict.id,
-                pincode: nextPincode || undefined,
-              });
-              const matchedVillage = matchLocationByName(villages, nextVillage);
-              if (matchedVillage) {
-                resolvedVillageId = matchedVillage.id;
+      if (nextState) {
+        const states = await fetchStateListApi(1);
+        const matchedState =
+          (resolvedStateId ? states.find((s) => s.id === resolvedStateId) : undefined) ||
+          matchLocationByName(states, nextState);
+        if (matchedState) {
+          resolvedStateId = matchedState.id;
+          resolvedStateCode =
+            typeof matchedState.lgd_code === 'number' &&
+            Number.isInteger(matchedState.lgd_code) &&
+            matchedState.lgd_code > 0
+              ? String(matchedState.lgd_code)
+              : undefined;
+          if (nextDistrict) {
+            const districts = await fetchDistrictListApi(matchedState.id);
+            const matchedDistrict =
+              (resolvedDistrictId
+                ? districts.find((d) => d.id === resolvedDistrictId)
+                : undefined) || matchLocationByName(districts, nextDistrict);
+            if (matchedDistrict) {
+              resolvedDistrictId = matchedDistrict.id;
+              resolvedDistrictCode =
+                typeof matchedDistrict.lgd_code === 'number' &&
+                Number.isInteger(matchedDistrict.lgd_code) &&
+                matchedDistrict.lgd_code > 0
+                  ? String(matchedDistrict.lgd_code)
+                  : undefined;
+              if (nextVillage && !resolvedVillageId) {
+                const villages = await fetchVillageListApi({
+                  stateId: matchedState.id,
+                  districtId: matchedDistrict.id,
+                  pincode: nextPincode || undefined,
+                });
+                let matchedVillage = matchLocationByName(villages, nextVillage);
+                if (!matchedVillage && nextPincode) {
+                  const districtVillages = await fetchVillageListApi({
+                    stateId: matchedState.id,
+                    districtId: matchedDistrict.id,
+                  });
+                  matchedVillage = matchLocationByName(districtVillages, nextVillage);
+                }
+                if (matchedVillage) {
+                  resolvedVillageId = matchedVillage.id;
+                  if (!nextPincode && matchedVillage.pincode) {
+                    nextPincode = matchedVillage.pincode;
+                  }
+                }
               }
             }
+          }
+        }
+      }
+
+      if (nextVillage && !resolvedVillageId && /^\d{6}$/.test(nextPincode)) {
+        const pinVillages = await fetchVillageListApi({ pincode: nextPincode });
+        const matchedByPin = matchLocationByName(pinVillages, nextVillage);
+        if (matchedByPin) {
+          resolvedVillageId = matchedByPin.id;
+          if (!resolvedStateId && matchedByPin.state_id) {
+            resolvedStateId = matchedByPin.state_id;
+          }
+          if (!resolvedDistrictId && matchedByPin.district_id) {
+            resolvedDistrictId = matchedByPin.district_id;
           }
         }
       }
@@ -1322,13 +1363,13 @@ export const syncProfileWithLocation = createAsyncThunk<
           country: nextCountry,
           ...(resolvedCountryId ? { countryId: resolvedCountryId } : {}),
           state: nextState || undefined,
-          ...(resolvedStateId ? { stateId: resolvedStateId } : {}),
-          ...(resolvedStateCode ? { stateCode: resolvedStateCode } : {}),
+          stateId: resolvedStateId,
+          stateCode: resolvedStateCode,
           district: nextDistrict || undefined,
-          ...(resolvedDistrictId ? { districtId: resolvedDistrictId } : {}),
-          ...(resolvedDistrictCode ? { districtCode: resolvedDistrictCode } : {}),
+          districtId: resolvedDistrictId,
+          districtCode: resolvedDistrictCode,
           village: nextVillage || undefined,
-          ...(resolvedVillageId ? { villageId: resolvedVillageId } : {}),
+          villageId: resolvedVillageId,
           pincode: nextPincode || undefined,
           latitude: Number.isFinite(loc.latitude) ? loc.latitude : undefined,
           longitude: Number.isFinite(loc.longitude) ? loc.longitude : undefined,
@@ -1417,10 +1458,34 @@ export const addFarm = createAsyncThunk<
       return rejectWithValue('Sign in required to add a farm.');
     }
 
-    const requestBody = {
+    const farmHoldingWhole = Math.max(0, Math.trunc(payload.farm_holding));
+    const farmHoldingDecimal = Math.max(
+      0,
+      Math.min(99, Math.trunc(payload.farm_holding_decimal ?? 0))
+    );
+    const requestBody: Record<string, unknown> = {
       farm_name: payload.farm_name.trim(),
-      farm_holding: payload.farm_holding,
+      farm_holding: farmHoldingWhole,
+      farm_holding_decimal: farmHoldingDecimal,
       farm_holding_unit: (payload.farm_holding_unit || 'Acre').trim() || 'Acre',
+      ...(typeof payload.state_id === 'number' &&
+      Number.isFinite(payload.state_id) &&
+      payload.state_id > 0
+        ? { state_id: Math.trunc(payload.state_id) }
+        : {}),
+      ...(typeof payload.district_id === 'number' &&
+      Number.isFinite(payload.district_id) &&
+      payload.district_id > 0
+        ? { district_id: Math.trunc(payload.district_id) }
+        : {}),
+      ...(typeof payload.village_id === 'number' &&
+      Number.isFinite(payload.village_id) &&
+      payload.village_id > 0
+        ? { village_id: Math.trunc(payload.village_id) }
+        : {}),
+      ...(payload.pincode && payload.pincode.trim()
+        ? { pincode: payload.pincode.trim() }
+        : {}),
     };
 
     try {
@@ -1445,7 +1510,21 @@ export const addFarm = createAsyncThunk<
         return rejectWithValue(serverMsg || 'Failed to add farm.');
       }
 
-      const addedFarm = normalizeFarmRecord(data?.data ?? data);
+      const rawAddedFarm = normalizeFarmRecord(data?.data ?? data);
+      const addedFarm: FarmRecord | null = rawAddedFarm
+        ? {
+            ...rawAddedFarm,
+            ...(rawAddedFarm.state || payload.state_name
+              ? { state: rawAddedFarm.state ?? payload.state_name ?? null }
+              : {}),
+            ...(rawAddedFarm.district || payload.district_name
+              ? { district: rawAddedFarm.district ?? payload.district_name ?? null }
+              : {}),
+            ...(rawAddedFarm.village || payload.village_name
+              ? { village: rawAddedFarm.village ?? payload.village_name ?? null }
+              : {}),
+          }
+        : null;
       let nextFarms: FarmRecord[] | null = null;
 
       try {
@@ -1491,7 +1570,8 @@ export const addFarm = createAsyncThunk<
     condition: (payload, { getState }) => {
       const { auth } = getState();
       if (!auth.isAuthenticated || auth.addingFarm) return false;
-      return Boolean(payload.farm_name?.trim()) && payload.farm_holding > 0;
+      const hasArea = payload.farm_holding > 0 || (payload.farm_holding_decimal ?? 0) > 0;
+      return Boolean(payload.farm_name?.trim()) && hasArea;
     },
   }
 );
@@ -1512,10 +1592,34 @@ export const updateFarm = createAsyncThunk<
     }
 
     const farmId = Math.trunc(payload.farm_id);
-    const requestBody = {
+    const farmHoldingWhole = Math.max(0, Math.trunc(payload.farm_holding));
+    const farmHoldingDecimal = Math.max(
+      0,
+      Math.min(99, Math.trunc(payload.farm_holding_decimal ?? 0))
+    );
+    const requestBody: Record<string, unknown> = {
       farm_name: payload.farm_name.trim(),
-      farm_holding: payload.farm_holding,
+      farm_holding: farmHoldingWhole,
+      farm_holding_decimal: farmHoldingDecimal,
       farm_holding_unit: (payload.farm_holding_unit || 'Acre').trim() || 'Acre',
+      ...(typeof payload.state_id === 'number' &&
+      Number.isFinite(payload.state_id) &&
+      payload.state_id > 0
+        ? { state_id: Math.trunc(payload.state_id) }
+        : {}),
+      ...(typeof payload.district_id === 'number' &&
+      Number.isFinite(payload.district_id) &&
+      payload.district_id > 0
+        ? { district_id: Math.trunc(payload.district_id) }
+        : {}),
+      ...(typeof payload.village_id === 'number' &&
+      Number.isFinite(payload.village_id) &&
+      payload.village_id > 0
+        ? { village_id: Math.trunc(payload.village_id) }
+        : {}),
+      ...(payload.pincode && payload.pincode.trim()
+        ? { pincode: payload.pincode.trim() }
+        : {}),
     };
 
     try {
@@ -1540,7 +1644,21 @@ export const updateFarm = createAsyncThunk<
         return rejectWithValue(serverMsg || 'Failed to update farm.');
       }
 
-      const updatedFarm = normalizeFarmRecord(data?.data ?? data);
+      const rawUpdatedFarm = normalizeFarmRecord(data?.data ?? data);
+      const updatedFarm: FarmRecord | null = rawUpdatedFarm
+        ? {
+            ...rawUpdatedFarm,
+            ...(rawUpdatedFarm.state || payload.state_name
+              ? { state: rawUpdatedFarm.state ?? payload.state_name ?? null }
+              : {}),
+            ...(rawUpdatedFarm.district || payload.district_name
+              ? { district: rawUpdatedFarm.district ?? payload.district_name ?? null }
+              : {}),
+            ...(rawUpdatedFarm.village || payload.village_name
+              ? { village: rawUpdatedFarm.village ?? payload.village_name ?? null }
+              : {}),
+          }
+        : null;
       let nextFarms: FarmRecord[] | null = null;
 
       try {
@@ -1565,15 +1683,24 @@ export const updateFarm = createAsyncThunk<
       }
 
       if (!nextFarms) {
+        const combined = combineHoldingParts(farmHoldingWhole, farmHoldingDecimal);
         const prev = Array.isArray(auth.farms) ? auth.farms : [];
         nextFarms = prev.map((f) => {
           if (f.farm_id !== farmId) return f;
           if (updatedFarm) return updatedFarm;
           return {
             ...f,
-            farm_name: requestBody.farm_name,
-            farm_holding: String(requestBody.farm_holding),
-            farm_holding_unit: requestBody.farm_holding_unit,
+            farm_name: payload.farm_name.trim(),
+            farm_holding: combined !== null ? String(combined) : String(farmHoldingWhole),
+            farm_holding_decimal: farmHoldingDecimal,
+            farm_holding_unit: String(requestBody.farm_holding_unit),
+            ...(payload.state_id !== undefined ? { state_id: payload.state_id } : {}),
+            ...(payload.state_name !== undefined ? { state: payload.state_name } : {}),
+            ...(payload.district_id !== undefined ? { district_id: payload.district_id } : {}),
+            ...(payload.district_name !== undefined ? { district: payload.district_name } : {}),
+            ...(payload.village_id !== undefined ? { village_id: payload.village_id } : {}),
+            ...(payload.village_name !== undefined ? { village: payload.village_name } : {}),
+            ...(payload.pincode !== undefined ? { pincode: payload.pincode.trim() || null } : {}),
           };
         });
       }
@@ -1582,7 +1709,7 @@ export const updateFarm = createAsyncThunk<
         farms: nextFarms,
         updatedFarm,
         farmId,
-        farmName: updatedFarm?.farm_name || requestBody.farm_name,
+        farmName: updatedFarm?.farm_name || payload.farm_name.trim(),
         message: serverMsg || 'Farm updated successfully.',
       };
     } catch (err) {
@@ -1595,7 +1722,8 @@ export const updateFarm = createAsyncThunk<
       if (!auth.isAuthenticated || auth.updatingFarmId !== null || auth.deletingFarmId !== null) {
         return false;
       }
-      return payload.farm_id > 0 && Boolean(payload.farm_name?.trim()) && payload.farm_holding > 0;
+      const hasArea = payload.farm_holding > 0 || (payload.farm_holding_decimal ?? 0) > 0;
+      return payload.farm_id > 0 && Boolean(payload.farm_name?.trim()) && hasArea;
     },
   }
 );
@@ -1792,6 +1920,14 @@ function enrichFarmingDetailsWithContext(
     const resolvedCropName =
       item.crop_name || cropById.get(item.crop_id)?.label || prev?.crop_name || '';
 
+    const stateId = item.state_id ?? matchedFarm?.state_id ?? prev?.state_id;
+    const stateName = item.state_name || matchedFarm?.state || prev?.state_name;
+    const districtId = item.district_id ?? matchedFarm?.district_id ?? prev?.district_id;
+    const districtName = item.district_name || matchedFarm?.district || prev?.district_name;
+    const villageId = item.village_id ?? matchedFarm?.village_id ?? prev?.village_id;
+    const villageName = item.village_name || matchedFarm?.village || prev?.village_name;
+    const pincode = item.pincode || matchedFarm?.pincode || prev?.pincode;
+
     return {
       ...item,
       ...(resolvedFarmId ? { farm_id: resolvedFarmId } : {}),
@@ -1811,27 +1947,13 @@ function enrichFarmingDetailsWithContext(
       ...(item.crop_category || prev?.crop_category
         ? { crop_category: item.crop_category ?? prev?.crop_category }
         : {}),
-      ...(item.state_id || prev?.state_id
-        ? { state_id: item.state_id ?? prev?.state_id }
-        : {}),
-      ...(item.state_name || prev?.state_name
-        ? { state_name: item.state_name ?? prev?.state_name }
-        : {}),
-      ...(item.district_id || prev?.district_id
-        ? { district_id: item.district_id ?? prev?.district_id }
-        : {}),
-      ...(item.district_name || prev?.district_name
-        ? { district_name: item.district_name ?? prev?.district_name }
-        : {}),
-      ...(item.village_id || prev?.village_id
-        ? { village_id: item.village_id ?? prev?.village_id }
-        : {}),
-      ...(item.village_name || prev?.village_name
-        ? { village_name: item.village_name ?? prev?.village_name }
-        : {}),
-      ...(item.pincode || prev?.pincode
-        ? { pincode: item.pincode ?? prev?.pincode }
-        : {}),
+      ...(stateId ? { state_id: stateId } : {}),
+      ...(stateName ? { state_name: stateName } : {}),
+      ...(districtId ? { district_id: districtId } : {}),
+      ...(districtName ? { district_name: districtName } : {}),
+      ...(villageId ? { village_id: villageId } : {}),
+      ...(villageName ? { village_name: villageName } : {}),
+      ...(pincode ? { pincode } : {}),
     };
   });
 }
@@ -1914,27 +2036,27 @@ export const addFarmingDetail = createAsyncThunk<
       return rejectWithValue('Sign in required to add crop details.');
     }
 
+    const hasHoldingWhole =
+      typeof payload.farm_holding === 'number' &&
+      Number.isFinite(payload.farm_holding) &&
+      payload.farm_holding >= 0;
+    const hasHoldingDec =
+      typeof payload.farm_holding_decimal === 'number' &&
+      Number.isFinite(payload.farm_holding_decimal) &&
+      payload.farm_holding_decimal >= 0;
+    const holdingParts =
+      hasHoldingDec
+        ? {
+            farm_holding: hasHoldingWhole ? Math.trunc(payload.farm_holding!) : 0,
+            farm_holding_decimal: Math.min(99, Math.trunc(payload.farm_holding_decimal!)),
+          }
+        : hasHoldingWhole && payload.farm_holding! > 0
+          ? splitHoldingParts(payload.farm_holding!)
+          : null;
+
     const requestBody: Record<string, unknown> = {
       farm_id: Math.trunc(payload.farm_id),
       crop_id: Math.trunc(payload.crop_id),
-      ...(typeof payload.state_id === 'number' &&
-      Number.isFinite(payload.state_id) &&
-      payload.state_id > 0
-        ? { state_id: Math.trunc(payload.state_id) }
-        : {}),
-      ...(typeof payload.district_id === 'number' &&
-      Number.isFinite(payload.district_id) &&
-      payload.district_id > 0
-        ? { district_id: Math.trunc(payload.district_id) }
-        : {}),
-      ...(typeof payload.village_id === 'number' &&
-      Number.isFinite(payload.village_id) &&
-      payload.village_id > 0
-        ? { village_id: Math.trunc(payload.village_id) }
-        : {}),
-      ...(payload.pincode && payload.pincode.trim()
-        ? { pincode: payload.pincode.trim() }
-        : {}),
       crop_variety: (payload.crop_variety || '').trim(),
       cultivation_start_date: (payload.cultivation_start_date || '').trim() || undefined,
       expected_harvest_date: (payload.expected_harvest_date || '').trim() || undefined,
@@ -1943,22 +2065,22 @@ export const addFarmingDetail = createAsyncThunk<
       soil_type: (payload.soil_type || '').trim(),
       sowing_method: (payload.sowing_method || '').trim(),
       water_source: (payload.water_source || '').trim(),
+      ...(holdingParts &&
+      (holdingParts.farm_holding > 0 || holdingParts.farm_holding_decimal > 0)
+        ? {
+            farm_holding: holdingParts.farm_holding,
+            farm_holding_decimal: holdingParts.farm_holding_decimal,
+          }
+        : {}),
       ...(payload.agriculture_year && payload.agriculture_year.trim()
         ? { agriculture_year: payload.agriculture_year.trim() }
         : {}),
       ...(payload.season && payload.season.trim()
         ? { season: payload.season.trim().toLowerCase() }
         : {}),
-      ...(typeof payload.primary_crop === 'number'
-        ? { primary_crop: payload.primary_crop }
-        : {}),
+      primary_crop: payload.primary_crop === 1 ? 1 : 0,
       ...(payload.crop_category && payload.crop_category.trim()
         ? { crop_category: payload.crop_category.trim() }
-        : {}),
-      ...(typeof payload.farm_holding === 'number' &&
-      Number.isFinite(payload.farm_holding) &&
-      payload.farm_holding > 0
-        ? { farm_holding: payload.farm_holding }
         : {}),
     };
 
@@ -2034,26 +2156,26 @@ export const addFarmingDetail = createAsyncThunk<
             ? { farm_name: createdRecord.farm_name ?? resolvedPayloadFarmName }
             : {}),
           crop_name: cropLabel,
-          ...(createdRecord.state_id || payload.state_id
-            ? { state_id: createdRecord.state_id ?? payload.state_id }
+          ...(createdRecord.state_id || matchedFarm?.state_id
+            ? { state_id: createdRecord.state_id ?? matchedFarm?.state_id ?? undefined }
             : {}),
-          ...(createdRecord.state_name || payload.state_name
-            ? { state_name: createdRecord.state_name ?? payload.state_name }
+          ...(createdRecord.state_name || matchedFarm?.state
+            ? { state_name: createdRecord.state_name ?? matchedFarm?.state ?? undefined }
             : {}),
-          ...(createdRecord.district_id || payload.district_id
-            ? { district_id: createdRecord.district_id ?? payload.district_id }
+          ...(createdRecord.district_id || matchedFarm?.district_id
+            ? { district_id: createdRecord.district_id ?? matchedFarm?.district_id ?? undefined }
             : {}),
-          ...(createdRecord.district_name || payload.district_name
-            ? { district_name: createdRecord.district_name ?? payload.district_name }
+          ...(createdRecord.district_name || matchedFarm?.district
+            ? { district_name: createdRecord.district_name ?? matchedFarm?.district ?? undefined }
             : {}),
-          ...(createdRecord.village_id || payload.village_id
-            ? { village_id: createdRecord.village_id ?? payload.village_id }
+          ...(createdRecord.village_id || matchedFarm?.village_id
+            ? { village_id: createdRecord.village_id ?? matchedFarm?.village_id ?? undefined }
             : {}),
-          ...(createdRecord.village_name || payload.village_name
-            ? { village_name: createdRecord.village_name ?? payload.village_name }
+          ...(createdRecord.village_name || matchedFarm?.village
+            ? { village_name: createdRecord.village_name ?? matchedFarm?.village ?? undefined }
             : {}),
-          ...(createdRecord.pincode || payload.pincode
-            ? { pincode: createdRecord.pincode ?? payload.pincode }
+          ...(createdRecord.pincode || matchedFarm?.pincode
+            ? { pincode: createdRecord.pincode ?? matchedFarm?.pincode ?? undefined }
             : {}),
         };
         const deduped = prevFarmingDetails.filter((item) => item.id !== enrichedRecord.id);
@@ -2077,27 +2199,6 @@ export const addFarmingDetail = createAsyncThunk<
             farm_id: item.farm_id ?? Math.trunc(payload.farm_id),
             ...(item.farm_name || resolvedPayloadFarmName
               ? { farm_name: item.farm_name ?? resolvedPayloadFarmName }
-              : {}),
-            ...(item.state_id || payload.state_id
-              ? { state_id: item.state_id ?? payload.state_id }
-              : {}),
-            ...(item.state_name || payload.state_name
-              ? { state_name: item.state_name ?? payload.state_name }
-              : {}),
-            ...(item.district_id || payload.district_id
-              ? { district_id: item.district_id ?? payload.district_id }
-              : {}),
-            ...(item.district_name || payload.district_name
-              ? { district_name: item.district_name ?? payload.district_name }
-              : {}),
-            ...(item.village_id || payload.village_id
-              ? { village_id: item.village_id ?? payload.village_id }
-              : {}),
-            ...(item.village_name || payload.village_name
-              ? { village_name: item.village_name ?? payload.village_name }
-              : {}),
-            ...(item.pincode || payload.pincode
-              ? { pincode: item.pincode ?? payload.pincode }
               : {}),
           };
         });
@@ -2168,23 +2269,25 @@ export const updateFarmingDetail = createAsyncThunk<
     }
 
     const detailId = Math.trunc(payload.id);
+    const hasHoldingWhole =
+      typeof payload.farm_holding === 'number' &&
+      Number.isFinite(payload.farm_holding) &&
+      payload.farm_holding >= 0;
+    const hasHoldingDec =
+      typeof payload.farm_holding_decimal === 'number' &&
+      Number.isFinite(payload.farm_holding_decimal) &&
+      payload.farm_holding_decimal >= 0;
+    const holdingParts =
+      hasHoldingDec
+        ? {
+            farm_holding: hasHoldingWhole ? Math.trunc(payload.farm_holding!) : 0,
+            farm_holding_decimal: Math.min(99, Math.trunc(payload.farm_holding_decimal!)),
+          }
+        : hasHoldingWhole && payload.farm_holding! > 0
+          ? splitHoldingParts(payload.farm_holding!)
+          : null;
+
     const requestBody: Record<string, unknown> = {
-      ...(typeof payload.state_id === 'number' &&
-      Number.isFinite(payload.state_id) &&
-      payload.state_id > 0
-        ? { state_id: Math.trunc(payload.state_id) }
-        : {}),
-      ...(typeof payload.district_id === 'number' &&
-      Number.isFinite(payload.district_id) &&
-      payload.district_id > 0
-        ? { district_id: Math.trunc(payload.district_id) }
-        : {}),
-      ...(typeof payload.village_id === 'number' &&
-      Number.isFinite(payload.village_id) &&
-      payload.village_id > 0
-        ? { village_id: Math.trunc(payload.village_id) }
-        : {}),
-      ...(payload.pincode !== undefined ? { pincode: payload.pincode.trim() } : {}),
       crop_variety: (payload.crop_variety || '').trim(),
       ...(payload.cultivation_start_date && payload.cultivation_start_date.trim()
         ? { cultivation_start_date: payload.cultivation_start_date.trim() }
@@ -2197,10 +2300,12 @@ export const updateFarmingDetail = createAsyncThunk<
       soil_type: (payload.soil_type || '').trim(),
       sowing_method: (payload.sowing_method || '').trim(),
       water_source: (payload.water_source || '').trim(),
-      ...(typeof payload.farm_holding === 'number' &&
-      Number.isFinite(payload.farm_holding) &&
-      payload.farm_holding > 0
-        ? { farm_holding: payload.farm_holding }
+      ...(holdingParts &&
+      (holdingParts.farm_holding > 0 || holdingParts.farm_holding_decimal > 0)
+        ? {
+            farm_holding: holdingParts.farm_holding,
+            farm_holding_decimal: holdingParts.farm_holding_decimal,
+          }
         : {}),
       ...(payload.agriculture_year && payload.agriculture_year.trim()
         ? { agriculture_year: payload.agriculture_year.trim() }
@@ -2286,13 +2391,6 @@ export const updateFarmingDetail = createAsyncThunk<
           ...item,
           ...(resolvedFarmId ? { farm_id: resolvedFarmId } : {}),
           ...(resolvedFarmName ? { farm_name: resolvedFarmName } : {}),
-          ...(payload.state_id ? { state_id: payload.state_id } : {}),
-          ...(payload.state_name ? { state_name: payload.state_name } : {}),
-          ...(payload.district_id ? { district_id: payload.district_id } : {}),
-          ...(payload.district_name ? { district_name: payload.district_name } : {}),
-          ...(payload.village_id ? { village_id: payload.village_id } : {}),
-          ...(payload.village_name ? { village_name: payload.village_name } : {}),
-          ...(payload.pincode !== undefined ? { pincode: payload.pincode.trim() || undefined } : {}),
           ...(payload.agriculture_year !== undefined
             ? { agriculture_year: payload.agriculture_year.trim() || undefined }
             : {}),
@@ -2309,6 +2407,9 @@ export const updateFarmingDetail = createAsyncThunk<
       };
 
       if (!nextFarmingDetails || nextFarmingDetails.length === 0) {
+        const fallbackCombined = holdingParts
+          ? combineHoldingParts(holdingParts.farm_holding, holdingParts.farm_holding_decimal)
+          : null;
         const fallbackItem: FarmingDetailRecord = updatedRecord
           ? mergePayloadOverrides({
               ...prevMatch,
@@ -2334,8 +2435,11 @@ export const updateFarmingDetail = createAsyncThunk<
                 sowing_method: '',
                 water_source: '',
               }),
-              ...(typeof payload.farm_holding === 'number'
-                ? { farm_holding: String(payload.farm_holding) }
+              ...(fallbackCombined !== null
+                ? {
+                    farm_holding: String(fallbackCombined),
+                    farm_holding_decimal: holdingParts?.farm_holding_decimal,
+                  }
                 : {}),
               ...(payload.crop_variety !== undefined ? { crop_variety: payload.crop_variety } : {}),
               ...(payload.cultivation_start_date !== undefined
@@ -2861,11 +2965,21 @@ const authSlice = createSlice({
         state.farms = action.payload.farms;
         state.farmsError = null;
         if (state.user && Array.isArray(state.user.farmingDetails)) {
-          const renamed = state.user.farmingDetails.map((item) =>
-            item.farm_id === action.payload.farmId
-              ? { ...item, farm_name: action.payload.farmName }
-              : item
-          );
+          const syncedFarm = action.payload.farms.find((f) => f.farm_id === action.payload.farmId);
+          const renamed = state.user.farmingDetails.map((item) => {
+            if (item.farm_id !== action.payload.farmId) return item;
+            return {
+              ...item,
+              farm_name: syncedFarm?.farm_name || action.payload.farmName,
+              ...(syncedFarm?.state_id ? { state_id: syncedFarm.state_id } : {}),
+              ...(syncedFarm?.state ? { state_name: syncedFarm.state } : {}),
+              ...(syncedFarm?.district_id ? { district_id: syncedFarm.district_id } : {}),
+              ...(syncedFarm?.district ? { district_name: syncedFarm.district } : {}),
+              ...(syncedFarm?.village_id ? { village_id: syncedFarm.village_id } : {}),
+              ...(syncedFarm?.village ? { village_name: syncedFarm.village } : {}),
+              ...(syncedFarm?.pincode ? { pincode: syncedFarm.pincode } : {}),
+            };
+          });
           state.user = { ...state.user, farmingDetails: renamed };
           if (state.token) {
             saveAuthStorage(state.token, state.user);

@@ -80,6 +80,7 @@ import {
   fetchWeatherBundle,
   formatLocationLabel,
   resolveManualAddressCoords,
+  selectWeatherLocation,
   setWeatherLocation,
 } from '../../weather';
 
@@ -140,6 +141,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   } = useAppSelector(selectFarmsUi);
   const { profileLoading, profileLoaded, profileUpdating, profileError } =
     useAppSelector(selectProfileUi);
+  const weatherLocation = useAppSelector(selectWeatherLocation);
 
   const handleAddFarm = useCallback(
     (payload: AddFarmPayload) => dispatch(addFarm(payload)).unwrap(),
@@ -159,6 +161,27 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   const handleRefreshFarms = useCallback(() => {
     dispatch(fetchFarms({ force: true }));
   }, [dispatch]);
+
+  const defaultFarmerLocation = useMemo(
+    () => ({
+      stateId: user?.stateId,
+      stateName: user?.state,
+      districtId: user?.districtId,
+      districtName: user?.district,
+      villageId: user?.villageId,
+      villageName: user?.village,
+      pincode: user?.pincode,
+    }),
+    [
+      user?.district,
+      user?.districtId,
+      user?.pincode,
+      user?.state,
+      user?.stateId,
+      user?.village,
+      user?.villageId,
+    ]
+  );
 
   const handleGoBack = useCallback(() => {
     const targetTab: ActiveTab =
@@ -181,6 +204,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const avatarObjectUrlRef = useRef<string | null>(null);
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
+  const lastSyncedLocKeyRef = useRef<string>('');
   const isDirtyRef = useRef(false);
 
   const [statesList, setStatesList] = useState<LocationStateItem[]>([]);
@@ -194,6 +218,10 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
     () => user?.districtId
   );
   const [customVillageMode, setCustomVillageMode] = useState(false);
+  const [pincodeTriggered, setPincodeTriggered] = useState(false);
+  const villagesFetchKeyRef = useRef<string>('');
+  const statesListRef = useRef<LocationStateItem[]>([]);
+  statesListRef.current = statesList;
 
   const revokeAvatarObjectUrl = useCallback(() => {
     if (avatarObjectUrlRef.current) {
@@ -229,6 +257,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
   useEffect(() => {
     if (!user) {
       prevUserIdRef.current = null;
+      lastSyncedLocKeyRef.current = '';
       revokeAvatarObjectUrl();
       setAvatarFile(null);
       setForm(null);
@@ -236,18 +265,85 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
       setSelectedDistrictId(undefined);
       return;
     }
+
+    const useHeaderLoc =
+      weatherLocation.source === 'manual' || weatherLocation.source === 'gps';
+    const syncedState = (useHeaderLoc ? weatherLocation.state : user.state) || '';
+    const syncedDistrict = (useHeaderLoc ? weatherLocation.district : user.district) || '';
+    const syncedVillage = (useHeaderLoc ? weatherLocation.village : user.village) || '';
+    const syncedPincode = (useHeaderLoc ? weatherLocation.pincode : user.pincode) || '';
+    const syncedStateId = useHeaderLoc ? weatherLocation.stateId ?? user.stateId : user.stateId;
+    const syncedDistrictId = useHeaderLoc
+      ? weatherLocation.districtId ?? user.districtId
+      : user.districtId;
+    const syncedLat = useHeaderLoc ? weatherLocation.latitude : user.latitude;
+    const syncedLng = useHeaderLoc ? weatherLocation.longitude : user.longitude;
+
+    const nextLocKey = [
+      syncedState,
+      syncedDistrict,
+      syncedVillage,
+      syncedPincode,
+      syncedStateId ?? '',
+      syncedDistrictId ?? '',
+      typeof syncedLat === 'number' ? syncedLat.toFixed(4) : '',
+      typeof syncedLng === 'number' ? syncedLng.toFixed(4) : '',
+    ].join('|');
+
     const switchedUser = prevUserIdRef.current !== user.id;
+    const locationChangedExternally =
+      lastSyncedLocKeyRef.current !== '' && lastSyncedLocKeyRef.current !== nextLocKey;
     prevUserIdRef.current = user.id;
+    lastSyncedLocKeyRef.current = nextLocKey;
+
     if (switchedUser || !isDirtyRef.current) {
       revokeAvatarObjectUrl();
       setAvatarFile(null);
-      setForm(buildInitialFormState(user));
-      setSelectedStateId(user.stateId);
-      setSelectedDistrictId(user.districtId);
+      const nextForm = buildInitialFormState(user);
+      if (useHeaderLoc && (syncedVillage || syncedDistrict || syncedState)) {
+        nextForm.state = syncedState;
+        nextForm.district = syncedDistrict;
+        nextForm.village = syncedVillage;
+        nextForm.pincode = syncedPincode;
+        nextForm.latitude = syncedLat;
+        nextForm.longitude = syncedLng;
+      }
+      setForm(nextForm);
+      setSelectedStateId(syncedStateId);
+      setSelectedDistrictId(syncedDistrictId);
       setCustomVillageMode(false);
       setErrorMsg(null);
+    } else if (locationChangedExternally) {
+      setForm((prev) =>
+        prev
+          ? {
+              ...prev,
+              state: syncedState,
+              district: syncedDistrict,
+              village: syncedVillage,
+              pincode: syncedPincode,
+              latitude: syncedLat,
+              longitude: syncedLng,
+            }
+          : prev
+      );
+      setSelectedStateId(syncedStateId);
+      setSelectedDistrictId(syncedDistrictId);
+      setCustomVillageMode(false);
     }
-  }, [user, revokeAvatarObjectUrl]);
+  }, [
+    user,
+    weatherLocation.source,
+    weatherLocation.state,
+    weatherLocation.stateId,
+    weatherLocation.district,
+    weatherLocation.districtId,
+    weatherLocation.village,
+    weatherLocation.pincode,
+    weatherLocation.latitude,
+    weatherLocation.longitude,
+    revokeAvatarObjectUrl,
+  ]);
 
   const isIndiaSelected = useMemo(
     () => (form?.country || 'India').trim().toLowerCase() === 'india',
@@ -329,37 +425,104 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
     return isIndiaSelected && /^\d{6}$/.test(pin) ? pin : undefined;
   }, [form?.pincode, isIndiaSelected]);
 
-  // Fetch live Villages when selectedStateId, selectedDistrictId, or 6-digit pincode changes
+  // Fetch live Villages when districtId or 6-digit pincode changes; auto-fill state & district on pincode lookup
   useEffect(() => {
-    if (!isIndiaSelected || !selectedDistrictId) {
+    if (!isIndiaSelected || (!selectedDistrictId && !validVillagePincode)) {
+      villagesFetchKeyRef.current = '';
       setVillagesList([]);
       return;
     }
+
+    const lookupByPincodeOnly =
+      Boolean(validVillagePincode) && (pincodeTriggered || !selectedDistrictId);
+    const fetchKey = lookupByPincodeOnly
+      ? `pin:${validVillagePincode}`
+      : `dist:${selectedDistrictId || ''}|pin:${validVillagePincode || ''}`;
+
+    if (!pincodeTriggered && villagesFetchKeyRef.current === fetchKey) {
+      return;
+    }
+
     const controller = new AbortController();
     setVillagesLoading(true);
     fetchVillageListApi(
-      {
-        stateId: selectedStateId,
-        districtId: selectedDistrictId,
-        pincode: validVillagePincode,
-      },
+      lookupByPincodeOnly
+        ? { pincode: validVillagePincode }
+        : {
+            stateId: selectedStateId,
+            districtId: selectedDistrictId,
+            pincode: validVillagePincode,
+          },
       controller.signal
     )
       .then((list) => {
-        if (!controller.signal.aborted) {
-          setVillagesList(list);
+        if (controller.signal.aborted) return;
+        setVillagesList(list);
+
+        if (lookupByPincodeOnly && list.length > 0) {
+          const first =
+            list.find(
+              (v) => v.state_id || v.state_name || v.district_id || v.district_name
+            ) || list[0];
+          const currentStates = statesListRef.current;
+          const matchedState =
+            (first.state_id && first.state_id > 0
+              ? currentStates.find((s) => s.id === first.state_id)
+              : undefined) || matchLocationByName(currentStates, first.state_name || undefined);
+          const nextStateId =
+            matchedState?.id ??
+            (first.state_id && first.state_id > 0 ? first.state_id : undefined);
+          const nextStateName = matchedState?.name || first.state_name || '';
+          const nextDistrictId =
+            first.district_id && first.district_id > 0 ? first.district_id : undefined;
+          const nextDistrictName = first.district_name || '';
+
+          villagesFetchKeyRef.current = `dist:${nextDistrictId || selectedDistrictId || ''}|pin:${validVillagePincode || ''}`;
+
+          if (nextStateId) setSelectedStateId(nextStateId);
+          if (nextDistrictId) setSelectedDistrictId(nextDistrictId);
+          setCustomVillageMode(false);
+
+          setForm((prev) => {
+            if (!prev) return prev;
+            const keepsCurrentVillage =
+              prev.village.trim() &&
+              list.some((v) => v.name.toLowerCase() === prev.village.trim().toLowerCase());
+            return {
+              ...prev,
+              ...(nextStateName ? { state: nextStateName } : {}),
+              ...(nextDistrictName ? { district: nextDistrictName } : {}),
+              village: keepsCurrentVillage
+                ? prev.village
+                : list.length === 1
+                  ? list[0].name
+                  : '',
+              latitude: undefined,
+              longitude: undefined,
+            };
+          });
+        } else {
+          villagesFetchKeyRef.current = fetchKey;
+        }
+
+        if (pincodeTriggered) {
+          setPincodeTriggered(false);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
+          villagesFetchKeyRef.current = fetchKey;
           setVillagesList([]);
+          if (pincodeTriggered) {
+            setPincodeTriggered(false);
+          }
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) setVillagesLoading(false);
       });
     return () => controller.abort();
-  }, [isIndiaSelected, selectedStateId, selectedDistrictId, validVillagePincode]);
+  }, [isIndiaSelected, pincodeTriggered, selectedStateId, selectedDistrictId, validVillagePincode]);
 
   const cropOptions = useMemo(() => {
     if (crops.length > 0) {
@@ -728,24 +891,24 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         setForm(buildInitialFormState(result.user));
         setSuccessMsg(result.message || t('profile.savedSuccess'));
 
-        if (syncWeatherOnSave) {
+        const savedLabel = formatLocationLabel({
+          village: nextVillage,
+          district: nextDistrict,
+          state: nextState,
+          country: nextCountry,
+          ...(hasExplicitCoords ? { latitude: form.latitude, longitude: form.longitude } : {}),
+        });
+
+        if (nextVillage || nextDistrict || nextState || trimmedPin) {
           const rawUserId =
             (result.user.rawId || result.user.id.replace(/^farmer-/, '')).trim() || undefined;
 
           if (hasExplicitCoords && form.latitude !== undefined && form.longitude !== undefined) {
-            const label = formatLocationLabel({
-              village: nextVillage,
-              district: nextDistrict,
-              state: nextState,
-              country: nextCountry,
-              latitude: form.latitude,
-              longitude: form.longitude,
-            });
             dispatch(
               setWeatherLocation({
                 latitude: form.latitude,
                 longitude: form.longitude,
-                label,
+                label: savedLabel,
                 country: nextCountry || undefined,
                 countryId: resolvedCountryId,
                 state: nextState || undefined,
@@ -760,19 +923,21 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 source: 'profile',
               })
             );
-            const nextStationId =
-              (result.user.imdStationId || result.user.cityForecastStationCode || '').trim() ||
-              undefined;
-            dispatch(
-              fetchWeatherBundle({
-                userId: rawUserId,
-                latitude: form.latitude,
-                longitude: form.longitude,
-                stationId: nextStationId,
-                force: true,
-              })
-            );
-          } else if (nextVillage || nextDistrict || nextState || trimmedPin) {
+            if (syncWeatherOnSave) {
+              const nextStationId =
+                (result.user.imdStationId || result.user.cityForecastStationCode || '').trim() ||
+                undefined;
+              dispatch(
+                fetchWeatherBundle({
+                  userId: rawUserId,
+                  latitude: form.latitude,
+                  longitude: form.longitude,
+                  stationId: nextStationId,
+                  force: true,
+                })
+              );
+            }
+          } else {
             const addressQuery = [nextVillage, nextDistrict, nextState, trimmedPin, nextCountry]
               .filter(Boolean)
               .join(', ');
@@ -795,6 +960,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 dispatch(
                   setWeatherLocation({
                     ...resolved,
+                    label: savedLabel,
                     country: nextCountry || resolved.country,
                     countryId: resolvedCountryId,
                     state: nextState || resolved.state,
@@ -805,20 +971,24 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                     districtCode: resolvedDistrictCode,
                     village: nextVillage || resolved.village,
                     villageId: resolvedVillageId,
+                    pincode: trimmedPin || resolved.pincode,
+                    source: 'profile',
                   })
                 );
-                dispatch(
-                  fetchWeatherBundle({
-                    userId: rawUserId,
-                    latitude: resolved.latitude,
-                    longitude: resolved.longitude,
-                    stationId: nextStationId,
-                    force: true,
-                  })
-                );
+                if (syncWeatherOnSave) {
+                  dispatch(
+                    fetchWeatherBundle({
+                      userId: rawUserId,
+                      latitude: resolved.latitude,
+                      longitude: resolved.longitude,
+                      stationId: nextStationId,
+                      force: true,
+                    })
+                  );
+                }
               }
             } catch {
-              // Ignore skipped or transient geocoding errors; profile changes are already persisted
+              // Profile location label is already synced by saveUserProfile.fulfilled
             }
           }
         }
@@ -1190,6 +1360,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                     setSelectedStateId(nextId);
                     setSelectedDistrictId(undefined);
                     setCustomVillageMode(false);
+                    setPincodeTriggered(false);
                     setForm((prev) =>
                       prev
                         ? {
@@ -1221,7 +1392,17 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                   id="profile-state"
                   type="text"
                   value={form.state}
-                  onChange={(e) => updateField('state', e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setPincodeTriggered(false);
+                    setForm((prev) =>
+                      prev
+                        ? { ...prev, state: nextVal, latitude: undefined, longitude: undefined }
+                        : prev
+                    );
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
                   placeholder={isIndiaSelected && statesLoading ? 'Loading states...' : 'Enter state'}
                   className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
                 />
@@ -1245,6 +1426,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                     const found = districtsList.find((d) => d.id === nextId);
                     setSelectedDistrictId(nextId);
                     setCustomVillageMode(false);
+                    setPincodeTriggered(false);
                     setForm((prev) =>
                       prev
                         ? {
@@ -1279,7 +1461,17 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                   id="profile-district"
                   type="text"
                   value={form.district}
-                  onChange={(e) => updateField('district', e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setPincodeTriggered(false);
+                    setForm((prev) =>
+                      prev
+                        ? { ...prev, district: nextVal, latitude: undefined, longitude: undefined }
+                        : prev
+                    );
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
                   placeholder="Enter district"
                   className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900"
                 />
@@ -1318,7 +1510,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                         ? '__custom_saved__'
                         : ''
                   }
-                  disabled={!selectedDistrictId || villagesLoading}
+                  disabled={(!selectedDistrictId && !validVillagePincode) || villagesLoading}
                   onChange={(e) => {
                     const val = e.target.value;
                     if (val === '__custom__') {
@@ -1369,7 +1561,16 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                   id="profile-village"
                   type="text"
                   value={form.village}
-                  onChange={(e) => updateField('village', e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setForm((prev) =>
+                      prev
+                        ? { ...prev, village: nextVal, latitude: undefined, longitude: undefined }
+                        : prev
+                    );
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
                   placeholder={
                     villagesLoading ? 'Loading villages...' : 'Enter village / town'
                   }
@@ -1391,9 +1592,27 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
                 inputMode="numeric"
                 maxLength={6}
                 value={form.pincode}
-                onChange={(e) =>
-                  updateField('pincode', sanitizeDigitsInput(e.target.value, 6))
-                }
+                onChange={(e) => {
+                  const nextPin = sanitizeDigitsInput(e.target.value, 6);
+                  setForm((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          pincode: nextPin,
+                          ...(nextPin.length === 6 && nextPin !== prev.pincode
+                            ? { latitude: undefined, longitude: undefined }
+                            : {}),
+                        }
+                      : prev
+                  );
+                  if (/^\d{6}$/.test(nextPin)) {
+                    setPincodeTriggered(true);
+                  } else {
+                    setPincodeTriggered(false);
+                  }
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
                 placeholder={isIndiaSelected ? '6-digit pincode' : 'Postal code'}
                 className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs sm:text-sm font-medium text-slate-900 tabular-nums"
               />
@@ -1470,6 +1689,7 @@ export const ProfileView: React.FC<ProfileViewProps> = memo(({ onNavigateTab }) 
         farmsError={farmsError}
         savedProfileHolding={user.holding || ''}
         draftProfileHolding={form.farmHolding}
+        defaultFarmerLocation={defaultFarmerLocation}
         onAddFarm={handleAddFarm}
         onUpdateFarm={handleUpdateFarm}
         onDeleteFarm={handleDeleteFarm}

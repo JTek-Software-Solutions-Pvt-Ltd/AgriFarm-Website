@@ -5,6 +5,7 @@
 
 export { AddFarmModal } from './components/AddFarmModal';
 export { AuthModal } from './components/AuthModal';
+export { ProfileFarmsSection } from './components/ProfileFarmsSection';
 export { ProfileView } from './pages/ProfileView';
 export {
   default as authReducer,
