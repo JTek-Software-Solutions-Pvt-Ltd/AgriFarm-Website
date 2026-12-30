@@ -285,17 +285,19 @@ export const fetchWeatherBundle = createAsyncThunk<
       if (hasJwt && (cleanStationId || hasCoords)) {
         const [imdCurRes, imdFcRes] = await Promise.allSettled([
           fetchImdCurrentApi({ stationId: cleanStationId, latitude, longitude }, signal),
-          fetchImdForecastApi({ stationId: cleanStationId, latitude, longitude }, signal),
+          cleanStationId
+            ? fetchImdForecastApi({ stationId: cleanStationId }, signal)
+            : Promise.resolve(null),
         ]);
 
         if (signal.aborted) {
           return rejectWithValue('Weather request cancelled.');
         }
 
-        if (imdFcRes.status === 'fulfilled') {
+        if (imdFcRes.status === 'fulfilled' && imdFcRes.value) {
           imdForecast = imdFcRes.value.forecast;
           imdForecastStationId = imdFcRes.value.stationId;
-        } else {
+        } else if (imdFcRes.status === 'rejected') {
           imdStationErrors.forecast =
             imdFcRes.reason instanceof Error
               ? imdFcRes.reason.message

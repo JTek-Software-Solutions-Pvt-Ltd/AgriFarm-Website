@@ -54,7 +54,11 @@ const compareCache = new Map<string, { data: CropPriceCompareResponse; fetchedAt
 const inFlightCompare = new Map<string, Promise<CropPriceCompareResponse>>();
 const forecastCache = new Map<string, { data: MarketForecastResponse; fetchedAt: number }>();
 const inFlightForecast = new Map<string, Promise<MarketForecastResponse>>();
-let forecastProxyUnavailable = false;
+// ksheerabdidairy.com allows CORS from http://localhost:3000; on localhost prefer the direct
+// Swagger URL first so DevTools never logs a 404 if the local /ai proxy routes to Azure APIM.
+let forecastProxyUnavailable =
+  typeof window !== 'undefined' &&
+  /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
 
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;

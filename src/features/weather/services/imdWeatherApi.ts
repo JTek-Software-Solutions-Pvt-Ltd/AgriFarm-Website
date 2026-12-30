@@ -53,11 +53,18 @@ function buildImdUrl(path: string, params: Record<string, string | number | null
   return `${base}${path}${qs ? `?${qs}` : ''}`;
 }
 
+const IMD_ERROR_CACHE_TTL_MS = 5 * 60_000;
+const imdErrorCache = new Map<string, { message: string; expiresAt: number }>();
+
 async function fetchImdJson<T>(url: string, signal?: AbortSignal): Promise<{
   station_id?: string | null;
   district_id?: string | null;
   data: T[];
 }> {
+  const cachedErr = imdErrorCache.get(url);
+  if (cachedErr && cachedErr.expiresAt > Date.now()) {
+    throw new Error(cachedErr.message);
+  }
   const headers = requireAuthHeaders();
   const res = await apiFetch(
     url,
@@ -71,13 +78,17 @@ async function fetchImdJson<T>(url: string, signal?: AbortSignal): Promise<{
 
   const json = await res.json().catch(() => null);
   if (!res.ok || !json || json.success !== true || !Array.isArray(json.data) || json.data.length === 0) {
-    throw new Error(
+    const message =
       typeof json?.message === 'string' && json.message
         ? json.message
-        : `IMD endpoint returned HTTP ${res.status}.`
-    );
+        : `IMD endpoint returned HTTP ${res.status}.`;
+    if (res.status === 404 || res.status === 409) {
+      imdErrorCache.set(url, { message, expiresAt: Date.now() + IMD_ERROR_CACHE_TTL_MS });
+    }
+    throw new Error(message);
   }
 
+  imdErrorCache.delete(url);
   return {
     station_id: json.station_id ?? null,
     district_id: json.district_id ?? null,

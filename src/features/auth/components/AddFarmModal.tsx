@@ -473,6 +473,15 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
       ]
     );
 
+    const otherPrimaryCrop = useMemo(
+      () =>
+        farmingDetails.find(
+          (item) =>
+            item.primary_crop === 1 && (!editingCrop || item.id !== editingCrop.id)
+        ) ?? null,
+      [editingCrop, farmingDetails]
+    );
+
     if (!isOpen) return null;
 
     const todayIso = getLocalTodayIso();
@@ -509,14 +518,6 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
       !isEditMode && draft.cropId > 0 && existingCropIds.has(draft.cropId);
     const selectedCropLabel =
       cropOptions.find((c) => c.id === draft.cropId)?.label || 'This crop';
-    const otherPrimaryCrop = useMemo(
-      () =>
-        farmingDetails.find(
-          (item) =>
-            item.primary_crop === 1 && (!editingCrop || item.id !== editingCrop.id)
-        ) ?? null,
-      [editingCrop, farmingDetails]
-    );
     const otherPrimaryCropLabel = otherPrimaryCrop
       ? otherPrimaryCrop.crop_name ||
         cropOptions.find((c) => c.id === otherPrimaryCrop.crop_id)?.label ||
