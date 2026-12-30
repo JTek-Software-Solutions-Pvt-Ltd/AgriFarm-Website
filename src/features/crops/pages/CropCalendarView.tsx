@@ -369,6 +369,21 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
     return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
   }, [apiTasks, cropOptions, farmingDetails]);
 
+  const quickCropChips = useMemo(() => {
+    const map = new Map<number, { id: number; label: string; isPrimary: boolean }>();
+    for (const detail of farmingDetails) {
+      if (detail.crop_id <= 0 || !detail.crop_name) continue;
+      const existing = map.get(detail.crop_id);
+      const isPrimary = detail.primary_crop === 1;
+      if (!existing) {
+        map.set(detail.crop_id, { id: detail.crop_id, label: detail.crop_name, isPrimary });
+      } else if (isPrimary && !existing.isPrimary) {
+        existing.isPrimary = true;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+  }, [farmingDetails]);
+
   const apiTaskDateKeys = useMemo(() => {
     if (!isAuthenticated) return undefined;
     const set = new Set<string>();
@@ -495,365 +510,12 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
         </div>
       </div>
 
-      {/* Telemetry Advisory Ribbon */}
-      <div className="w-full bg-[#e8f4ec] border border-[#bcd3c3] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-start sm:items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#113e2e] text-white flex items-center justify-center shrink-0 shadow-xs">
-            <span className="material-symbols-outlined notranslate text-lg text-emerald-300 select-none" translate="no" aria-hidden="true">satellite_alt</span>
-          </div>
-          <div>
-            <span className="text-[10px] font-bold text-[#113e2e] uppercase tracking-wider block sm:inline mr-2">
-              TELEMETRY ADVISORY:
-            </span>
-            <span className="text-xs text-slate-800 font-medium">
-              {isAuthenticated && user
-                ? `Weather & Soil Telemetry Synced (${formatLiveClockTime(now)}) · ${apiTasks.length} scheduled calendar ${apiTasks.length === 1 ? 'task' : 'tasks'} synced for your farms.`
-                : `Weather & Soil Telemetry Synced (${formatLiveClockTime(now)}) · Optimal moisture window for ${activeSeason} paddy fertigation.`}
-            </span>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-          <span className="text-xs font-bold px-3 py-1 rounded-full bg-white text-[#113e2e] border border-[#bcd3c3] tabular-nums notranslate" translate="no">
-            Zone A: {estimatedVwc}% VWC
-          </span>
-        </div>
-      </div>
-
-      {/* Active Parcels & Phenology Cards */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-serif text-lg font-bold text-[#113e2e]">
-            {isAuthenticated && user
-              ? `Active ${activeSeason.split(' ')[0]} Parcels & Phenology`
-              : 'Regional Crop Phenology Benchmarks'}
-          </h2>
-          {isAuthenticated && user ? (
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-semibold text-slate-500">
-                {farmingDetails.length > 0
-                  ? `${farmingDetails.length} Active ${farmingDetails.length === 1 ? 'Crop' : 'Crops'} across ${farms.length} ${farms.length === 1 ? 'Farm' : 'Farms'}`
-                  : user.primaryCrop
-                    ? `Primary Crop: ${user.primaryCrop}`
-                    : 'No crops added yet'}
-              </span>
-              <button
-                type="button"
-                onClick={() => dispatch(setAddFarmModalOpen(true))}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-white hover:bg-[#edf5ee] text-xs font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#175638]" />
-                <span>Add Crop</span>
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => dispatch(openAuthModal())}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#edf6ef] hover:bg-[#e0efe3] text-[#113e2e] text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>{t('auth.signIn')} to sync your parcels</span>
-            </button>
-          )}
-        </div>
-
-        {isAuthenticated && user ? (
-          farmingDetails.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {farmingDetails.slice(0, 6).map((plot) => {
-                const farmLabel =
-                  plot.farm_name ||
-                  farms.find((f) => f.farm_id === plot.farm_id)?.farm_name ||
-                  'My Farm';
-                const areaLabel = formatFarmHoldingAcres(plot.farm_holding);
-                const nextPlotTask = apiTasks.find(
-                  (tItem) =>
-                    (plot.farm_id ? tItem.farm_id === plot.farm_id : true) &&
-                    tItem.crop_id === plot.crop_id &&
-                    !completedIdSet.has(tItem.task_id)
-                );
-
-                return (
-                  <div
-                    key={plot.id}
-                    className="bg-white rounded-3xl p-5 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block truncate tabular-nums">
-                            {farmLabel}
-                            {areaLabel ? ` · ${areaLabel.toUpperCase()}` : ''}
-                          </span>
-                          <h3 className="font-serif font-bold text-base text-[#113e2e] truncate">
-                            {plot.crop_name}
-                          </h3>
-                          {plot.crop_variety && (
-                            <span className="text-[11px] text-slate-500 block">
-                              Variety: {plot.crop_variety}
-                            </span>
-                          )}
-                        </div>
-                        {plot.primary_crop === 1 && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold shrink-0">
-                            Primary
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="bg-[#f8faf8] p-3 rounded-2xl border border-slate-100 space-y-1.5 text-xs">
-                        <div className="flex justify-between text-slate-700">
-                          <span className="text-slate-500">Season</span>
-                          <span className="font-semibold capitalize">
-                            {plot.season || activeSeason.split(' ')[0]}
-                            {plot.agriculture_year ? ` (${plot.agriculture_year})` : ''}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-slate-700">
-                          <span className="text-slate-500">Irrigation / Soil</span>
-                          <span className="font-semibold truncate max-w-[160px]">
-                            {[plot.irrigation_method, plot.soil_type].filter(Boolean).join(' · ') || 'Standard'}
-                          </span>
-                        </div>
-                      </div>
-
-                      {nextPlotTask ? (
-                        <div className="p-3 bg-emerald-50/80 rounded-2xl border border-emerald-200 text-xs text-[#113e2e] space-y-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-800 block">
-                            NEXT SCHEDULED TASK
-                          </span>
-                          <p className="font-semibold leading-snug truncate">{nextPlotTask.title}</p>
-                          <p className="text-[11px] text-emerald-700 tabular-nums">
-                            {formatCalendarIsoDate(nextPlotTask.due_date, todayIso)}
-                            {nextPlotTask.due_time ? ` · ${formatTime24To12(nextPlotTask.due_time)}` : ''}
-                          </p>
-                        </div>
-                      ) : (
-                        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs text-slate-600 flex items-center justify-between gap-2">
-                          <span>No tasks scheduled yet</span>
-                          <button
-                            type="button"
-                            onClick={onOpenCustomTaskModal}
-                            className="font-bold text-[#113e2e] hover:underline cursor-pointer shrink-0"
-                          >
-                            + Schedule
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="pt-3.5 mt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <span className="text-slate-400 tabular-nums notranslate" translate="no">
-                        {plot.expected_harvest_date
-                          ? `Harvest: ${formatCalendarIsoDate(plot.expected_harvest_date.slice(0, 10), todayIso)}`
-                          : plot.cultivation_start_date
-                            ? `Sown: ${formatCalendarIsoDate(plot.cultivation_start_date.slice(0, 10), todayIso)}`
-                            : 'Active Parcel'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('my-crops')}
-                        className="font-bold text-[#113e2e] hover:underline cursor-pointer"
-                      >
-                        Manage Plot →
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="bg-white rounded-3xl p-6 border border-dashed border-[#c7dbcd] text-center space-y-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-[#edf6ef] text-[#175638] flex items-center justify-center mx-auto">
-                <Sprout className="w-5 h-5" />
-              </div>
-              <p className="text-sm font-semibold text-[#113e2e]">No crop parcels added yet</p>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Register your farms and cultivated crops to track phenology and schedule targeted calendar operations.
-              </p>
-              <button
-                type="button"
-                onClick={() => dispatch(setAddFarmModalOpen(true))}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-bold transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Farm &amp; Crop</span>
-              </button>
-            </div>
-          )
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Field 1 */}
-            <div className="bg-white rounded-3xl p-5 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition">
-              <div className="space-y-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block tabular-nums">
-                      BENCHMARK · PADDY
-                    </span>
-                    <h3 className="font-serif font-bold text-base text-[#113e2e]">Samba Masuri Paddy</h3>
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold tabular-nums">
-                    9.2/10
-                  </span>
-                </div>
-
-                <div className="bg-[#f8faf8] p-3 rounded-2xl border border-slate-100 space-y-2">
-                  <div className="flex justify-between text-xs font-bold text-slate-800">
-                    <span>Vegetative Stage</span>
-                    <span className="text-emerald-700">Day 45 / 135</span>
-                  </div>
-                  <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-                    <div className="bg-[#113e2e] h-full rounded-full" style={{ width: '33%' }}></div>
-                  </div>
-                  <div className="flex justify-between text-[10px] text-slate-400 font-medium">
-                    <span>Transplanted</span>
-                    <span>Tillering</span>
-                    <span>Panicle</span>
-                    <span>Harvest</span>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-red-50/80 rounded-2xl border border-red-200 text-xs text-red-900 space-y-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-red-700 block">
-                    NEXT CRITICAL TASK
-                  </span>
-                  <p className="font-semibold leading-snug">
-                    Precision Urea + DAP Top-Dressing (Due Today)
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-4 mt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-400 tabular-nums notranslate" translate="no">
-                  Harvest: {formatDateRangeOffset(32, 45, now)}
-                </span>
-                <button
-                  onClick={() => setActiveTab('weather')}
-                  className="font-bold text-[#113e2e] hover:underline"
-                >
-                  Telemetry →
-                </button>
-              </div>
-            </div>
-
-            {/* Field 2 */}
-            <div className="bg-white rounded-3xl p-5 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition">
-              <div className="space-y-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block tabular-nums">
-                      BENCHMARK · CHILLI
-                    </span>
-                    <h3 className="font-serif font-bold text-base text-[#113e2e]">Guntur Teja Chilli</h3>
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-bold tabular-nums">
-                    8.4/10
-                  </span>
-                </div>
-
-                <div className="bg-[#f8faf8] p-3 rounded-2xl border border-slate-100 space-y-2">
-                  <div className="flex justify-between text-xs font-bold text-slate-800">
-                    <span>Flowering &amp; Fruit Set</span>
-                    <span className="text-amber-700">Day 62 / 120</span>
-                  </div>
-                  <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-                    <div className="bg-amber-500 h-full rounded-full" style={{ width: '52%' }}></div>
-                  </div>
-                  <div className="flex justify-between text-[10px] text-slate-400 font-medium">
-                    <span>Nursery</span>
-                    <span>Vegetative</span>
-                    <span>Flowering</span>
-                    <span>Flushing</span>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-amber-50/80 rounded-2xl border border-amber-200 text-xs text-amber-900 space-y-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-amber-800 block">
-                    NEXT CRITICAL TASK
-                  </span>
-                  <p className="font-semibold leading-snug">
-                    Preventive Neem Oil Spray for Thrips (Tomorrow, {formatShortDateOffset(1, false, now)})
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-4 mt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-400 tabular-nums notranslate" translate="no">
-                  Harvest: {formatDateRangeOffset(14, 28, now)}
-                </span>
-                <button
-                  onClick={() => setActiveTab('diseases-library')}
-                  className="font-bold text-[#113e2e] hover:underline"
-                >
-                  Pest Map →
-                </button>
-              </div>
-            </div>
-
-            {/* Field 3 */}
-            <div className="bg-white rounded-3xl p-5 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition">
-              <div className="space-y-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block tabular-nums">
-                      BENCHMARK · MAIZE
-                    </span>
-                    <h3 className="font-serif font-bold text-base text-[#113e2e]">Hybrid Maize</h3>
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold tabular-nums">
-                    9.0/10
-                  </span>
-                </div>
-
-                <div className="bg-[#f8faf8] p-3 rounded-2xl border border-slate-100 space-y-2">
-                  <div className="flex justify-between text-xs font-bold text-slate-800">
-                    <span>Grain Filling Stage</span>
-                    <span className="text-emerald-700">Day 58 / 105</span>
-                  </div>
-                  <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-                    <div className="bg-[#113e2e] h-full rounded-full" style={{ width: '55%' }}></div>
-                  </div>
-                  <div className="flex justify-between text-[10px] text-slate-400 font-medium">
-                    <span>Knee High</span>
-                    <span>Tasseling</span>
-                    <span>Grain Fill</span>
-                    <span>Maturity</span>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-blue-50/80 rounded-2xl border border-blue-200 text-xs text-blue-900 space-y-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-blue-800 block">
-                    NEXT CRITICAL TASK
-                  </span>
-                  <p className="font-semibold leading-snug">
-                    Sub-surface Drip Irrigation 2.5 Hrs ({formatWeekdayShortDateOffset(2, now)})
-                  </p>
-                </div>
-              </div>
-
-              <div className="pt-4 mt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-400 tabular-nums notranslate" translate="no">
-                  Harvest: {formatDateRangeOffset(5, 13, now)}
-                </span>
-                <button
-                  onClick={() => setActiveTab('weather')}
-                  className="font-bold text-[#113e2e] hover:underline"
-                >
-                  Drip Valve →
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Weekly Agronomic Schedule */}
-      <section className="bg-white rounded-3xl border border-[#d2e5d7] p-4 sm:p-5 shadow-xs space-y-4">
+      {/* Weekly Agronomic Schedule (Primary Focus) */}
+      <section className="bg-white rounded-3xl border border-[#d2e5d7] p-4 sm:p-5 shadow-xs space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#edf5eb]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#edf7ec] text-[#113e2e] flex items-center justify-center font-bold">
-              <CalendarIcon className="w-5 h-5 text-emerald-800" />
+            <div className="w-9 h-9 rounded-2xl bg-[#edf7ec] text-[#113e2e] flex items-center justify-center font-bold shrink-0">
+              <CalendarIcon className="w-4 h-4 text-emerald-800" />
             </div>
             <div>
               <h2 className="font-serif text-lg font-bold text-[#113e2e] notranslate" translate="no">
@@ -867,7 +529,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 bg-[#f4faf2] p-1.5 rounded-2xl border border-[#dbead9]">
+          <div className="flex items-center gap-2 bg-[#f4faf2] p-1 rounded-2xl border border-[#dbead9] self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setWeekOffset((w) => w - 1)}
@@ -883,7 +545,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 setSelectedIsoDate(todayIso);
                 setFilterBySelectedDay(false);
               }}
-              className="text-xs font-bold text-[#1a4b26] px-3 hover:underline cursor-pointer"
+              className="text-xs font-bold text-[#1a4b26] px-2.5 hover:underline cursor-pointer whitespace-nowrap"
             >
               {weekOffset === 0 ? 'Current Week' : weekOffset > 0 ? `+${weekOffset}w` : `${weekOffset}w`}
             </button>
@@ -899,7 +561,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
         </div>
 
         {/* 7 Day Tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
           {weekDays.map((day) => {
             const isSelected = selectedIsoDate === day.isoDate;
             return (
@@ -916,7 +578,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                     }
                   }
                 }}
-                className={`p-3 rounded-2xl text-center transition cursor-pointer border ${
+                className={`p-2.5 rounded-2xl text-center transition cursor-pointer border ${
                   day.isToday
                     ? 'bg-[#113e2e] text-white shadow-md ring-2 ring-emerald-300'
                     : isSelected
@@ -934,14 +596,14 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                   {day.dateNum}
                 </span>
                 {day.isToday ? (
-                  <div className="flex items-center justify-center gap-1 mt-1">
+                  <div className="flex items-center justify-center gap-1 mt-0.5">
                     <span className="text-[9px] font-extrabold uppercase bg-white/20 px-1.5 py-0.5 rounded-full text-white inline-block">
                       Today
                     </span>
                     {day.hasTask && <span className="w-1.5 h-1.5 rounded-full bg-[#fde047]" />}
                   </div>
                 ) : (
-                  <div className="flex items-center justify-center gap-1 mt-1">
+                  <div className="flex items-center justify-center gap-1 mt-0.5">
                     <span className="text-[9px] text-slate-400 font-semibold">{day.monthShort}</span>
                     {day.hasTask && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
                   </div>
@@ -951,9 +613,53 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
           })}
         </div>
 
+        {/* Quick Crop Filter Strip (Authenticated) */}
+        {isAuthenticated && quickCropChips.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <span className="text-[11px] font-semibold text-slate-500 shrink-0 mr-1">Crop:</span>
+            <button
+              type="button"
+              onClick={() => setFilterCropId('')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition whitespace-nowrap shrink-0 cursor-pointer ${
+                filterCropId === ''
+                  ? 'bg-[#113e2e] border-[#113e2e] text-white'
+                  : 'bg-white border-[#d5e7db] text-slate-700 hover:bg-[#edf5ee]'
+              }`}
+            >
+              All Crops
+            </button>
+            {quickCropChips.map((chip) => {
+              const active = filterCropId === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setFilterCropId(active ? '' : chip.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer ${
+                    active
+                      ? 'bg-[#113e2e] border-[#113e2e] text-white'
+                      : 'bg-[#f8fbf7] border-[#d5e7db] text-[#113e2e] hover:bg-[#e7f2e8]'
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  {chip.isPrimary && (
+                    <span
+                      className={`text-[9px] font-bold uppercase px-1.5 py-px rounded-full ${
+                        active ? 'bg-white/20 text-emerald-100' : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      Primary
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Filter Bar (Authenticated) */}
         {isAuthenticated && (
-          <div className="bg-[#f8fbf7] border border-[#e2ede1] rounded-2xl p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end text-xs">
+          <div className="bg-[#f8fbf7] border border-[#e2ede1] rounded-2xl p-2.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-end text-xs">
             <div>
               <label htmlFor="cal-filter-farm" className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Farm
@@ -962,7 +668,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 id="cal-filter-farm"
                 value={filterFarmId}
                 onChange={(e) => setFilterFarmId(e.target.value ? Number(e.target.value) : '')}
-                className="w-full px-2.5 py-2 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none cursor-pointer"
               >
                 <option value="">All Farms</option>
                 {farms.map((f) => (
@@ -981,7 +687,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 id="cal-filter-crop"
                 value={filterCropId}
                 onChange={(e) => setFilterCropId(e.target.value ? Number(e.target.value) : '')}
-                className="w-full px-2.5 py-2 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none cursor-pointer"
               >
                 <option value="">All Crops</option>
                 {cropFilterChoices.map((c) => (
@@ -1000,7 +706,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 id="cal-filter-priority"
                 value={filterPriority}
                 onChange={(e) => setFilterPriority(e.target.value as CalendarTaskPriority | '')}
-                className="w-full px-2.5 py-2 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none cursor-pointer"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none cursor-pointer"
               >
                 <option value="">All Priorities</option>
                 {CALENDAR_PRIORITY_OPTIONS.map((p) => (
@@ -1026,7 +732,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                     setFilterToDate(next);
                   }
                 }}
-                className="w-full px-2.5 py-1.5 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none tabular-nums"
+                className="w-full px-2.5 py-1 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none tabular-nums"
               />
             </div>
 
@@ -1040,7 +746,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 min={filterFromDate || undefined}
                 value={filterToDate}
                 onChange={(e) => setFilterToDate(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none tabular-nums"
+                className="w-full px-2.5 py-1 rounded-xl border border-[#d5e7db] bg-white text-xs text-slate-800 focus:border-[#113e2e] focus:outline-none tabular-nums"
               />
             </div>
 
@@ -1049,7 +755,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 type="button"
                 onClick={handleRefreshTasks}
                 disabled={apiTasksLoading}
-                className="flex-1 h-9 px-3 rounded-xl border border-[#d5e7db] bg-white hover:bg-[#edf5ee] text-[#113e2e] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+                className="flex-1 h-8 px-3 rounded-xl border border-[#d5e7db] bg-white hover:bg-[#edf5ee] text-[#113e2e] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${apiTasksLoading ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
@@ -1058,7 +764,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 font-semibold transition cursor-pointer"
+                  className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 font-semibold transition cursor-pointer"
                 >
                   Clear
                 </button>
@@ -1068,7 +774,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
         )}
 
         {/* Scheduled Tasks List */}
-        <div className="space-y-4 pt-1">
+        <div className="space-y-3 pt-0.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -1121,7 +827,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                   <span>Loading your calendar tasks...</span>
                 </div>
               ) : visibleApiTasks.length === 0 ? (
-                <div className="py-10 px-4 rounded-2xl border border-dashed border-[#c7dbcd] bg-[#fafdf9] text-center space-y-2.5">
+                <div className="py-8 px-4 rounded-2xl border border-dashed border-[#c7dbcd] bg-[#fafdf9] text-center space-y-2.5">
                   <CalendarIcon className="w-6 h-6 text-[#175638] mx-auto" />
                   <p className="text-sm font-semibold text-[#113e2e]">
                     {hasActiveFilter
@@ -1154,7 +860,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {visibleApiTasks.map((task) => {
                     const isCompleted = completedIdSet.has(task.task_id);
                     const isDeleting = deletingTaskId === task.task_id;
@@ -1165,37 +871,37 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                     return (
                       <div
                         key={task.task_id}
-                        className={`p-4 sm:p-5 rounded-2xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                        className={`p-3.5 sm:p-4 rounded-2xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 ${
                           isCompleted
                             ? 'bg-slate-50 border-slate-200 opacity-80'
                             : 'bg-[#fafef9] border-[#c3e6be] hover:border-emerald-500 shadow-xs'
                         }`}
                       >
-                        <div className="flex items-start gap-4">
+                        <div className="flex items-start gap-3.5">
                           <div
-                            className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-xs text-xl ${
+                            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-xs text-lg ${
                               isCompleted ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-[#113e2e]'
                             }`}
                           >
                             {isCompleted ? '✓' : catMeta.icon}
                           </div>
 
-                          <div className="space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full">
                                 {catMeta.label}
                               </span>
                               <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${prioMeta.classes}`}>
                                 {prioMeta.label}
                               </span>
-                              <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full tabular-nums">
+                              <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full tabular-nums">
                                 {formatCalendarIsoDate(task.due_date, todayIso)}
                                 {task.due_time ? ` • ${formatTime24To12(task.due_time)}` : ''}
                               </span>
                             </div>
 
                             <h4
-                              className={`text-base font-bold ${
+                              className={`text-sm sm:text-base font-bold ${
                                 isCompleted ? 'line-through text-slate-400' : 'text-[#113e2e]'
                               }`}
                             >
@@ -1269,19 +975,19 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
               )}
             </>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {guestTasks.map((task) => (
                 <div
                   key={task.id}
-                  className={`p-4 sm:p-5 rounded-2xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                  className={`p-3.5 sm:p-4 rounded-2xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 ${
                     task.isCompleted
                       ? 'bg-slate-50 border-slate-200 opacity-80'
                       : 'bg-[#fafef9] border-[#c3e6be] hover:border-emerald-500 shadow-xs'
                   }`}
                 >
-                  <div className="flex items-start gap-4">
+                  <div className="flex items-start gap-3.5">
                     <div
-                      className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-xs text-xl ${
+                      className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-xs text-lg ${
                         task.isCompleted ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-[#113e2e]'
                       }`}
                     >
@@ -1289,11 +995,11 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full">
                           {task.categoryLabel}
                         </span>
-                        <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
+                        <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">
                           {task.timing}
                         </span>
                         <span className="text-xs text-slate-500 font-medium">
@@ -1302,7 +1008,7 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                       </div>
 
                       <h4
-                        className={`text-base font-bold ${
+                        className={`text-sm sm:text-base font-bold ${
                           task.isCompleted ? 'line-through text-slate-400' : 'text-[#113e2e]'
                         }`}
                       >
@@ -1318,14 +1024,14 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
                         onClick={() =>
                           setActionNotice(`Loaded ${task.guideButtonText}: ANGRAU ${activeSeason.split(' ')[0]} dosage & application SOP.`)
                         }
-                        className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition"
+                        className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition"
                       >
                         {task.guideButtonText}
                       </button>
                     )}
                     <button
                       onClick={() => toggleGuestTaskCompletion(task.id)}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 ${
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5 ${
                         task.isCompleted
                           ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                           : 'bg-[#113e2e] hover:bg-[#0a291f] text-white'
@@ -1340,6 +1046,359 @@ export const CropCalendarView: React.FC<CropCalendarViewProps> = ({
             </div>
           )}
         </div>
+      </section>
+
+      {/* Telemetry Advisory Ribbon */}
+      <div className="w-full bg-[#e8f4ec] border border-[#bcd3c3] rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs">
+        <div className="flex items-start sm:items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-[#113e2e] text-white flex items-center justify-center shrink-0 shadow-xs">
+            <span className="material-symbols-outlined notranslate text-base text-emerald-300 select-none" translate="no" aria-hidden="true">satellite_alt</span>
+          </div>
+          <div>
+            <span className="text-[10px] font-bold text-[#113e2e] uppercase tracking-wider block sm:inline mr-2">
+              TELEMETRY ADVISORY:
+            </span>
+            <span className="text-xs text-slate-800 font-medium">
+              {isAuthenticated && user
+                ? `Weather & Soil Telemetry Synced (${formatLiveClockTime(now)}) · ${apiTasks.length} scheduled calendar ${apiTasks.length === 1 ? 'task' : 'tasks'} synced for your farms.`
+                : `Weather & Soil Telemetry Synced (${formatLiveClockTime(now)}) · Optimal moisture window for ${activeSeason} paddy fertigation.`}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-white text-[#113e2e] border border-[#bcd3c3] tabular-nums notranslate" translate="no">
+            Zone A: {estimatedVwc}% VWC
+          </span>
+        </div>
+      </div>
+
+      {/* Active Parcels & Phenology Cards (Secondary Reference) */}
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-serif text-base font-bold text-[#113e2e]">
+            {isAuthenticated && user
+              ? `Active ${activeSeason.split(' ')[0]} Parcels & Phenology`
+              : 'Regional Crop Phenology Benchmarks'}
+          </h2>
+          {isAuthenticated && user ? (
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs font-semibold text-slate-500">
+                {farmingDetails.length > 0
+                  ? `${farmingDetails.length} Active ${farmingDetails.length === 1 ? 'Crop' : 'Crops'} across ${farms.length} ${farms.length === 1 ? 'Farm' : 'Farms'}`
+                  : user.primaryCrop
+                    ? `Primary Crop: ${user.primaryCrop}`
+                    : 'No crops added yet'}
+              </span>
+              <button
+                type="button"
+                onClick={() => dispatch(setAddFarmModalOpen(true))}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#d5e7db] bg-white hover:bg-[#edf5ee] text-xs font-semibold text-[#113e2e] transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#175638]" />
+                <span>Add Crop</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => dispatch(openAuthModal())}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#edf6ef] hover:bg-[#e0efe3] text-[#113e2e] text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>{t('auth.signIn')} to sync your parcels</span>
+            </button>
+          )}
+        </div>
+
+        {isAuthenticated && user ? (
+          farmingDetails.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {farmingDetails.slice(0, 6).map((plot) => {
+                const farmLabel =
+                  plot.farm_name ||
+                  farms.find((f) => f.farm_id === plot.farm_id)?.farm_name ||
+                  'My Farm';
+                const areaLabel = formatFarmHoldingAcres(plot.farm_holding);
+                const nextPlotTask = apiTasks.find(
+                  (tItem) =>
+                    (plot.farm_id ? tItem.farm_id === plot.farm_id : true) &&
+                    tItem.crop_id === plot.crop_id &&
+                    !completedIdSet.has(tItem.task_id)
+                );
+
+                return (
+                  <div
+                    key={plot.id}
+                    className="bg-white rounded-2xl p-4 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block truncate tabular-nums">
+                            {farmLabel}
+                            {areaLabel ? ` · ${areaLabel.toUpperCase()}` : ''}
+                          </span>
+                          <h3 className="font-serif font-bold text-sm text-[#113e2e] truncate">
+                            {plot.crop_name}
+                          </h3>
+                          {plot.crop_variety && (
+                            <span className="text-[11px] text-slate-500 block truncate">
+                              Variety: {plot.crop_variety}
+                            </span>
+                          )}
+                        </div>
+                        {plot.primary_crop === 1 && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold shrink-0">
+                            Primary
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="bg-[#f8faf8] px-2.5 py-2 rounded-xl border border-slate-100 space-y-1 text-[11px]">
+                        <div className="flex justify-between text-slate-700">
+                          <span className="text-slate-500">Season</span>
+                          <span className="font-semibold capitalize">
+                            {plot.season || activeSeason.split(' ')[0]}
+                            {plot.agriculture_year ? ` (${plot.agriculture_year})` : ''}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-700">
+                          <span className="text-slate-500">Irrigation / Soil</span>
+                          <span className="font-semibold truncate max-w-[160px]">
+                            {[plot.irrigation_method, plot.soil_type].filter(Boolean).join(' · ') || 'Standard'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {nextPlotTask ? (
+                        <div className="px-2.5 py-2 bg-emerald-50/80 rounded-xl border border-emerald-200 text-[11px] text-[#113e2e] space-y-0.5">
+                          <span className="text-[9px] font-bold uppercase tracking-wide text-emerald-800 block">
+                            NEXT TASK
+                          </span>
+                          <p className="font-semibold leading-snug truncate">{nextPlotTask.title}</p>
+                          <p className="text-[10px] text-emerald-700 tabular-nums">
+                            {formatCalendarIsoDate(nextPlotTask.due_date, todayIso)}
+                            {nextPlotTask.due_time ? ` · ${formatTime24To12(nextPlotTask.due_time)}` : ''}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="px-2.5 py-2 bg-slate-50 rounded-xl border border-slate-200/80 text-[11px] text-slate-600 flex items-center justify-between gap-2">
+                          <span>No tasks scheduled</span>
+                          <button
+                            type="button"
+                            onClick={onOpenCustomTaskModal}
+                            className="font-bold text-[#113e2e] hover:underline cursor-pointer shrink-0"
+                          >
+                            + Schedule
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2.5 mt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400 tabular-nums notranslate" translate="no">
+                        {plot.expected_harvest_date
+                          ? `Harvest: ${formatCalendarIsoDate(plot.expected_harvest_date.slice(0, 10), todayIso)}`
+                          : plot.cultivation_start_date
+                            ? `Sown: ${formatCalendarIsoDate(plot.cultivation_start_date.slice(0, 10), todayIso)}`
+                            : 'Active Parcel'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('my-crops')}
+                        className="font-bold text-[#113e2e] hover:underline cursor-pointer"
+                      >
+                        Manage Plot →
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl p-5 border border-dashed border-[#c7dbcd] text-center space-y-2">
+              <div className="w-9 h-9 rounded-2xl bg-[#edf6ef] text-[#175638] flex items-center justify-center mx-auto">
+                <Sprout className="w-4 h-4" />
+              </div>
+              <p className="text-sm font-semibold text-[#113e2e]">No crop parcels added yet</p>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Register your farms and cultivated crops to track phenology and schedule targeted calendar operations.
+              </p>
+              <button
+                type="button"
+                onClick={() => dispatch(setAddFarmModalOpen(true))}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#113e2e] hover:bg-[#0a291f] text-white text-xs font-bold transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Farm &amp; Crop</span>
+              </button>
+            </div>
+          )
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Field 1 */}
+            <div className="bg-white rounded-2xl p-4 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition">
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block tabular-nums">
+                      BENCHMARK · PADDY
+                    </span>
+                    <h3 className="font-serif font-bold text-sm text-[#113e2e]">Samba Masuri Paddy</h3>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold tabular-nums">
+                    9.2/10
+                  </span>
+                </div>
+
+                <div className="bg-[#f8faf8] p-2.5 rounded-xl border border-slate-100 space-y-1.5">
+                  <div className="flex justify-between text-xs font-bold text-slate-800">
+                    <span>Vegetative Stage</span>
+                    <span className="text-emerald-700">Day 45 / 135</span>
+                  </div>
+                  <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                    <div className="bg-[#113e2e] h-full rounded-full" style={{ width: '33%' }}></div>
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-400 font-medium">
+                    <span>Transplanted</span>
+                    <span>Tillering</span>
+                    <span>Panicle</span>
+                    <span>Harvest</span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 bg-red-50/80 rounded-xl border border-red-200 text-xs text-red-900 space-y-0.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wide text-red-700 block">
+                    NEXT CRITICAL TASK
+                  </span>
+                  <p className="font-semibold leading-snug">
+                    Precision Urea + DAP Top-Dressing (Due Today)
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-3 mt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                <span className="text-slate-400 tabular-nums notranslate" translate="no">
+                  Harvest: {formatDateRangeOffset(32, 45, now)}
+                </span>
+                <button
+                  onClick={() => setActiveTab('weather')}
+                  className="font-bold text-[#113e2e] hover:underline"
+                >
+                  Telemetry →
+                </button>
+              </div>
+            </div>
+
+            {/* Field 2 */}
+            <div className="bg-white rounded-2xl p-4 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition">
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block tabular-nums">
+                      BENCHMARK · CHILLI
+                    </span>
+                    <h3 className="font-serif font-bold text-sm text-[#113e2e]">Guntur Teja Chilli</h3>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold tabular-nums">
+                    8.4/10
+                  </span>
+                </div>
+
+                <div className="bg-[#f8faf8] p-2.5 rounded-xl border border-slate-100 space-y-1.5">
+                  <div className="flex justify-between text-xs font-bold text-slate-800">
+                    <span>Flowering &amp; Fruit Set</span>
+                    <span className="text-amber-700">Day 62 / 120</span>
+                  </div>
+                  <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                    <div className="bg-amber-500 h-full rounded-full" style={{ width: '52%' }}></div>
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-400 font-medium">
+                    <span>Nursery</span>
+                    <span>Vegetative</span>
+                    <span>Flowering</span>
+                    <span>Flushing</span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 bg-amber-50/80 rounded-xl border border-amber-200 text-xs text-amber-900 space-y-0.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wide text-amber-800 block">
+                    NEXT CRITICAL TASK
+                  </span>
+                  <p className="font-semibold leading-snug">
+                    Preventive Neem Oil Spray for Thrips (Tomorrow, {formatShortDateOffset(1, false, now)})
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-3 mt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                <span className="text-slate-400 tabular-nums notranslate" translate="no">
+                  Harvest: {formatDateRangeOffset(14, 28, now)}
+                </span>
+                <button
+                  onClick={() => setActiveTab('diseases-library')}
+                  className="font-bold text-[#113e2e] hover:underline"
+                >
+                  Pest Map →
+                </button>
+              </div>
+            </div>
+
+            {/* Field 3 */}
+            <div className="bg-white rounded-2xl p-4 border border-[#e5ebe7] shadow-xs flex flex-col justify-between hover:shadow-sm transition">
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block tabular-nums">
+                      BENCHMARK · MAIZE
+                    </span>
+                    <h3 className="font-serif font-bold text-sm text-[#113e2e]">Hybrid Maize</h3>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold tabular-nums">
+                    9.0/10
+                  </span>
+                </div>
+
+                <div className="bg-[#f8faf8] p-2.5 rounded-xl border border-slate-100 space-y-1.5">
+                  <div className="flex justify-between text-xs font-bold text-slate-800">
+                    <span>Grain Filling Stage</span>
+                    <span className="text-emerald-700">Day 58 / 105</span>
+                  </div>
+                  <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+                    <div className="bg-[#113e2e] h-full rounded-full" style={{ width: '55%' }}></div>
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-400 font-medium">
+                    <span>Knee High</span>
+                    <span>Tasseling</span>
+                    <span>Grain Fill</span>
+                    <span>Maturity</span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 bg-blue-50/80 rounded-xl border border-blue-200 text-xs text-blue-900 space-y-0.5">
+                  <span className="text-[9px] font-bold uppercase tracking-wide text-blue-800 block">
+                    NEXT CRITICAL TASK
+                  </span>
+                  <p className="font-semibold leading-snug">
+                    Sub-surface Drip Irrigation 2.5 Hrs ({formatWeekdayShortDateOffset(2, now)})
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-3 mt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                <span className="text-slate-400 tabular-nums notranslate" translate="no">
+                  Harvest: {formatDateRangeOffset(5, 13, now)}
+                </span>
+                <button
+                  onClick={() => setActiveTab('weather')}
+                  className="font-bold text-[#113e2e] hover:underline"
+                >
+                  Drip Valve →
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 2 Side-by-Side: 5-Day Weather Forecast & Dost Agronomist Recommendation */}

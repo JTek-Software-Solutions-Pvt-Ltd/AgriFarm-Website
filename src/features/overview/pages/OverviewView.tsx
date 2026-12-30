@@ -54,6 +54,7 @@ import {
   formatMandiMarketDate,
   formatMandiUpdatedRelative,
   getCurrentAgriSeason,
+  getGreetingEmoji,
   getGreetingKey,
   useLiveNow,
 } from '../../../shared/utils/dateTime';
@@ -1040,10 +1041,16 @@ export const OverviewView: React.FC<OverviewViewProps> = memo(({
               <span>{location.label}</span>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 mt-1">
-              <h1 className="text-2xl sm:text-3xl font-bold font-serif text-[#14382d] flex items-baseline gap-1.5">
+              <h1 className="text-2xl sm:text-3xl font-bold font-serif text-[#14382d] flex items-center gap-1.5">
                 <span>{t(getGreetingKey(now))},</span>
                 <span key={isAuthenticated ? 'auth-name' : 'guest-name'}>
                   {isAuthenticated && user ? user.name.split(' ')[0] : 'Farmer'}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="text-2xl sm:text-[1.75rem] leading-none select-none ml-0.5"
+                >
+                  {getGreetingEmoji(now)}
                 </span>
               </h1>
               {isAuthenticated && user && (

@@ -44,6 +44,19 @@ export function getGreetingKey(date: Date = new Date()): GreetingPeriodKey {
   return 'overview.greetingNight';
 }
 
+export function getGreetingEmoji(date: Date = new Date()): string {
+  switch (getGreetingKey(date)) {
+    case 'overview.greetingMorning':
+      return '🌅';
+    case 'overview.greetingAfternoon':
+      return '☀️';
+    case 'overview.greetingEvening':
+      return '🌇';
+    default:
+      return '🌙';
+  }
+}
+
 export function formatFullDisplayDate(date: Date = new Date()): string {
   return date.toLocaleDateString('en-IN', {
     weekday: 'long',
