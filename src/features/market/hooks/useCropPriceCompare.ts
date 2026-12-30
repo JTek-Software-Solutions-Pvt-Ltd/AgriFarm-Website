@@ -98,14 +98,10 @@ export function useCropPriceCompare({
       ];
 
       if (fallbackToWiderWindow) {
-        if (baseDays < 7) {
-          attempts.push({ days: 7, stateId: validStateId, districtId: validDistrictId });
-        }
-        if (baseDays < 30) {
-          attempts.push({ days: 30, stateId: validStateId, districtId: validDistrictId });
-        }
         if (validDistrictId && validStateId) {
-          attempts.push({ days: 7, stateId: validStateId, districtId: undefined });
+          attempts.push({ days: Math.max(baseDays, 7), stateId: validStateId, districtId: undefined });
+        } else if (baseDays < 7) {
+          attempts.push({ days: 7, stateId: validStateId, districtId: validDistrictId });
         }
       }
 

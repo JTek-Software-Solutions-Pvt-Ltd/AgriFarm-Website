@@ -403,6 +403,11 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
     () =>
       buildDefaultCropRecommendInput({
         userId: resolvedAuthUserId,
+        farmId:
+          activeFarmPlot?.farm_id ??
+          primaryRecommendPlot?.farm_id ??
+          farms[0]?.farm_id ??
+          null,
         locationLabel: location.label,
         state: defaultState,
         district: defaultDistrict,
@@ -419,6 +424,7 @@ export const MyCropsView: React.FC<MyCropsViewProps> = memo(({
       advisory?.crop_information?.soil_type,
       defaultDistrict,
       defaultState,
+      farms,
       isAuthenticated,
       language,
       location.label,

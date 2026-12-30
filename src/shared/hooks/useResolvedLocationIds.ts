@@ -55,6 +55,14 @@ export function useResolvedLocationIds({
     () => enabled && !getCachedStates(countryId)
   );
   const [districtsLoading, setDistrictsLoading] = useState<boolean>(false);
+  const [statesFetchedForCountryId, setStatesFetchedForCountryId] = useState<number | null>(() =>
+    getCachedStates(countryId) ? countryId : null
+  );
+  const [districtsFetchedForStateId, setDistrictsFetchedForStateId] = useState<number | null>(() =>
+    explicitStateId && explicitStateId > 0 && getCachedDistricts(explicitStateId)
+      ? Math.trunc(explicitStateId)
+      : null
+  );
 
   const normalizedExplicitStateId =
     typeof explicitStateId === 'number' && Number.isFinite(explicitStateId) && explicitStateId > 0
@@ -92,6 +100,7 @@ export function useResolvedLocationIds({
     if (cached) {
       setStatesList(cached);
       setStatesLoading(false);
+      setStatesFetchedForCountryId(countryId);
       return;
     }
     let cancelled = false;
@@ -106,7 +115,10 @@ export function useResolvedLocationIds({
         // Keep empty fallback on network failure
       })
       .finally(() => {
-        if (!cancelled) setStatesLoading(false);
+        if (!cancelled) {
+          setStatesLoading(false);
+          setStatesFetchedForCountryId(countryId);
+        }
       });
     return () => {
       cancelled = true;
@@ -123,6 +135,7 @@ export function useResolvedLocationIds({
     if (cached) {
       setDistrictsList(cached);
       setDistrictsLoading(false);
+      setDistrictsFetchedForStateId(resolvedStateId);
       return;
     }
     let cancelled = false;
@@ -137,7 +150,10 @@ export function useResolvedLocationIds({
         if (!cancelled) setDistrictsList([]);
       })
       .finally(() => {
-        if (!cancelled) setDistrictsLoading(false);
+        if (!cancelled) {
+          setDistrictsLoading(false);
+          setDistrictsFetchedForStateId(resolvedStateId);
+        }
       });
     return () => {
       cancelled = true;
@@ -153,13 +169,23 @@ export function useResolvedLocationIds({
 
   const resolvedDistrictId = normalizedExplicitDistrictId ?? matchedDistrict?.id;
 
-  const needsStateResolution = Boolean(enabled && !normalizedExplicitStateId && stateName?.trim() && statesLoading);
+  const statesSettled =
+    statesFetchedForCountryId === countryId || Boolean(getCachedStates(countryId));
+  const districtsSettled = Boolean(
+    resolvedStateId &&
+      (districtsFetchedForStateId === resolvedStateId ||
+        Boolean(getCachedDistricts(resolvedStateId)))
+  );
+
+  const needsStateResolution = Boolean(
+    enabled && !normalizedExplicitStateId && stateName?.trim() && (statesLoading || !statesSettled)
+  );
   const needsDistrictResolution = Boolean(
     enabled &&
       resolvedStateId &&
       !normalizedExplicitDistrictId &&
       districtName?.trim() &&
-      districtsLoading
+      (districtsLoading || !districtsSettled)
   );
 
   return {

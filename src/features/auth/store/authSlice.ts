@@ -1865,30 +1865,128 @@ export const deleteFarm = createAsyncThunk<
   }
 );
 
+function enforceSinglePrimaryCrop(
+  items: FarmingDetailRecord[],
+  preferredDetailId?: number | null,
+  preferredCropId?: number | null
+): FarmingDetailRecord[] {
+  if (items.length === 0) return items;
+
+  let winnerId: number | null = null;
+  if (preferredDetailId && items.some((item) => item.id === preferredDetailId)) {
+    winnerId = preferredDetailId;
+  } else {
+    const flagged = items.filter((item) => item.primary_crop === 1);
+    if (flagged.length === 1) {
+      winnerId = flagged[0].id;
+    } else if (flagged.length > 1) {
+      const byCrop =
+        preferredCropId && preferredCropId > 0
+          ? flagged.find((item) => item.crop_id === preferredCropId)
+          : undefined;
+      winnerId = (byCrop ?? flagged[0]).id;
+    }
+  }
+
+  if (winnerId === null) return items;
+  return items.map((item) => ({
+    ...item,
+    primary_crop: item.id === winnerId ? 1 : 0,
+  }));
+}
+
+async function demoteOtherPrimaryCropsOnServer(
+  prevItems: FarmingDetailRecord[],
+  keepDetailId: number | null,
+  signal?: AbortSignal
+): Promise<void> {
+  const others = prevItems.filter(
+    (item) =>
+      item.id > 0 &&
+      item.primary_crop === 1 &&
+      (keepDetailId === null || item.id !== keepDetailId)
+  );
+  if (others.length === 0) return;
+
+  await Promise.allSettled(
+    others.map((other) => {
+      const otherHoldingParts = splitHoldingParts(other.farm_holding);
+      const body: Record<string, unknown> = {
+        crop_variety: (other.crop_variety || '').trim(),
+        ...(other.cultivation_start_date?.trim()
+          ? { cultivation_start_date: other.cultivation_start_date.trim() }
+          : {}),
+        ...(other.expected_harvest_date?.trim()
+          ? { expected_harvest_date: other.expected_harvest_date.trim() }
+          : {}),
+        farming_type: (other.farming_type || '').trim(),
+        irrigation_method: (other.irrigation_method || '').trim(),
+        soil_type: (other.soil_type || '').trim(),
+        sowing_method: (other.sowing_method || '').trim(),
+        water_source: (other.water_source || '').trim(),
+        ...(otherHoldingParts.farm_holding > 0 || otherHoldingParts.farm_holding_decimal > 0
+          ? {
+              farm_holding: otherHoldingParts.farm_holding,
+              farm_holding_decimal:
+                typeof other.farm_holding_decimal === 'number' &&
+                Number.isFinite(other.farm_holding_decimal)
+                  ? Math.min(99, Math.max(0, Math.trunc(other.farm_holding_decimal)))
+                  : otherHoldingParts.farm_holding_decimal,
+            }
+          : {}),
+        ...(other.agriculture_year?.trim()
+          ? { agriculture_year: other.agriculture_year.trim() }
+          : {}),
+        ...(other.season?.trim() ? { season: other.season.trim().toLowerCase() } : {}),
+        ...(other.crop_category?.trim() ? { crop_category: other.crop_category.trim() } : {}),
+        primary_crop: 0,
+      };
+      return apiFetch(
+        `${AUTH_API_BASE_URL}${AUTH_ENDPOINTS.UPDATE_FARMING_CROP_DETAILS(other.id)}`,
+        {
+          method: 'PUT',
+          headers: {
+            ...AUTH_REQUEST_HEADERS,
+            ...getAuthHeaders(),
+          },
+          body: JSON.stringify(body),
+          signal,
+        },
+        'api'
+      );
+    })
+  );
+}
+
 function reconcileUserAfterFarmingDetailsChange(
   baseUser: UserProfile,
   nextFarmingDetails: FarmingDetailRecord[],
   crops: CropOptionItem[]
 ): UserProfile {
+  const normalizedDetails = enforceSinglePrimaryCrop(
+    nextFarmingDetails,
+    null,
+    baseUser.cropId
+  );
   const updatedUser: UserProfile = {
     ...baseUser,
-    farmingDetails: nextFarmingDetails,
-    registeredParcelsCount: nextFarmingDetails.length,
+    farmingDetails: normalizedDetails,
+    registeredParcelsCount: normalizedDetails.length,
   };
 
-  if (nextFarmingDetails.length === 0) {
+  if (normalizedDetails.length === 0) {
     updatedUser.farmingDetailsId = undefined;
     return updatedUser;
   }
 
-  const flaggedPrimary = nextFarmingDetails.find((item) => item.primary_crop === 1);
-  const currentPrimaryStillPresent = nextFarmingDetails.some(
+  const flaggedPrimary = normalizedDetails.find((item) => item.primary_crop === 1);
+  const currentPrimaryStillPresent = normalizedDetails.some(
     (item) =>
       (updatedUser.farmingDetailsId && item.id === updatedUser.farmingDetailsId) ||
       (updatedUser.cropId && item.crop_id === updatedUser.cropId)
   );
 
-  const chosen = flaggedPrimary ?? (currentPrimaryStillPresent ? null : nextFarmingDetails[0]);
+  const chosen = flaggedPrimary ?? (currentPrimaryStillPresent ? null : normalizedDetails[0]);
   if (chosen) {
     updatedUser.cropId = chosen.crop_id;
     updatedUser.primaryCrop =
@@ -2204,21 +2302,53 @@ export const addFarmingDetail = createAsyncThunk<
         });
       }
 
-      const mergedUser: UserProfile = {
-        ...auth.user,
-        farmingDetails: nextFarmingDetails,
-        registeredParcelsCount: nextFarmingDetails.length || auth.user.registeredParcelsCount,
-      };
+      let addedDetailId: number | null = createdRecord?.id ?? null;
+      if (addedDetailId === null) {
+        const newlyAdded = nextFarmingDetails.find(
+          (item) =>
+            item.crop_id === payload.crop_id &&
+            !prevFarmingDetails.some((p) => p.id === item.id)
+        );
+        if (newlyAdded) {
+          addedDetailId = newlyAdded.id;
+        }
+      }
 
-      // If user has no primary crop yet, default to the first cultivated crop
-      const firstCrop = nextFarmingDetails[0];
-      if ((!mergedUser.cropId || mergedUser.cropId <= 0) && firstCrop) {
-        mergedUser.cropId = firstCrop.crop_id;
-        mergedUser.primaryCrop =
-          firstCrop.crop_name ||
-          auth.crops.find((c) => c.id === firstCrop.crop_id)?.label ||
-          mergedUser.primaryCrop;
-        mergedUser.farmingDetailsId = firstCrop.id;
+      if (payload.primary_crop === 1) {
+        await demoteOtherPrimaryCropsOnServer(prevFarmingDetails, addedDetailId, signal);
+        nextFarmingDetails = enforceSinglePrimaryCrop(
+          nextFarmingDetails,
+          addedDetailId,
+          payload.crop_id
+        );
+      } else {
+        nextFarmingDetails = enforceSinglePrimaryCrop(
+          nextFarmingDetails,
+          null,
+          auth.user.cropId
+        );
+      }
+
+      const mergedUser = reconcileUserAfterFarmingDetailsChange(
+        auth.user,
+        nextFarmingDetails,
+        auth.crops
+      );
+
+      if (payload.primary_crop === 1) {
+        const targetItem =
+          (addedDetailId !== null
+            ? nextFarmingDetails.find((item) => item.id === addedDetailId)
+            : undefined) ??
+          nextFarmingDetails.find((item) => item.crop_id === payload.crop_id);
+        if (targetItem && targetItem.crop_id > 0) {
+          mergedUser.cropId = targetItem.crop_id;
+          mergedUser.primaryCrop =
+            targetItem.crop_name ||
+            auth.crops.find((c) => c.id === targetItem.crop_id)?.label ||
+            mergedUser.primaryCrop;
+          mergedUser.farmingDetailsId = targetItem.id;
+        }
       }
 
       if (auth.token) {
@@ -2229,6 +2359,9 @@ export const addFarmingDetail = createAsyncThunk<
         user: mergedUser,
         message: serverMsg || 'Crop added successfully.',
         addedRecord:
+          (addedDetailId !== null
+            ? mergedUser.farmingDetails?.find((item) => item.id === addedDetailId)
+            : undefined) ??
           createdRecord ??
           mergedUser.farmingDetails?.[mergedUser.farmingDetails.length - 1] ??
           null,
@@ -2468,6 +2601,21 @@ export const updateFarmingDetail = createAsyncThunk<
         ).map(mergePayloadOverrides);
       }
 
+      if (payload.primary_crop === 1) {
+        await demoteOtherPrimaryCropsOnServer(prevFarmingDetails, detailId, signal);
+        nextFarmingDetails = enforceSinglePrimaryCrop(
+          nextFarmingDetails,
+          detailId,
+          payload.crop_id
+        );
+      } else {
+        nextFarmingDetails = enforceSinglePrimaryCrop(
+          nextFarmingDetails,
+          null,
+          auth.user.cropId
+        );
+      }
+
       const mergedUser = reconcileUserAfterFarmingDetailsChange(
         auth.user,
         nextFarmingDetails,
@@ -2494,7 +2642,9 @@ export const updateFarmingDetail = createAsyncThunk<
         user: mergedUser,
         message: serverMsg || 'Crop details updated successfully.',
         updatedRecord:
-          nextFarmingDetails.find((item) => item.id === detailId) ?? updatedRecord ?? null,
+          mergedUser.farmingDetails?.find((item) => item.id === detailId) ??
+          updatedRecord ??
+          null,
       };
     } catch (err) {
       return rejectWithValue(formatNetworkError(err, 'Unable to update crop details.'));
@@ -3016,21 +3166,16 @@ const authSlice = createSlice({
         state.farmingDetailsLoaded = true;
         state.farmingDetailsError = null;
         if (state.user) {
-          const nextUser: UserProfile = {
-            ...state.user,
-            farmingDetails: action.payload,
-            registeredParcelsCount:
-              action.payload.length || state.user.registeredParcelsCount,
-          };
-          const firstCrop = action.payload[0];
-          if ((!nextUser.cropId || nextUser.cropId <= 0) && firstCrop) {
-            nextUser.cropId = firstCrop.crop_id;
-            nextUser.primaryCrop =
-              firstCrop.crop_name ||
-              state.crops.find((c) => c.id === firstCrop.crop_id)?.label ||
-              nextUser.primaryCrop;
-            nextUser.farmingDetailsId = firstCrop.id;
-          }
+          const normalizedDetails = enforceSinglePrimaryCrop(
+            action.payload,
+            null,
+            state.user.cropId
+          );
+          const nextUser = reconcileUserAfterFarmingDetailsChange(
+            state.user,
+            normalizedDetails,
+            state.crops
+          );
           state.user = nextUser;
           if (state.token) {
             saveAuthStorage(state.token, nextUser);

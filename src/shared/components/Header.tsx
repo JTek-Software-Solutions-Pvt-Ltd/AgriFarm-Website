@@ -94,8 +94,8 @@ export const Header: React.FC<HeaderProps> = memo(({
   }, [profileMenuOpen]);
 
   return (
-    <header className="w-full bg-[#f3f6f1] border-b border-[#e1e8de] sticky top-0 z-40 px-3 sm:px-5 lg:px-6 py-2 transition-all backdrop-blur-md bg-opacity-95 overflow-x-clip">
-      <div className="max-w-[1920px] mx-auto flex items-center justify-between gap-2 sm:gap-3 min-w-0">
+    <header className="w-full h-16 bg-[#f3f6f1] border-b border-[#e1e8de] sticky top-0 z-40 px-3 sm:px-5 lg:px-6 flex items-center transition-all backdrop-blur-md bg-opacity-95 overflow-x-clip">
+      <div className="w-full max-w-[1920px] mx-auto flex items-center justify-between gap-2 sm:gap-3 min-w-0">
         {/* Left: Mobile Toggle & Brand Logo + Active Location */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           {isAuthenticated && activeTab !== 'home' && (
@@ -208,7 +208,9 @@ export const Header: React.FC<HeaderProps> = memo(({
           >
             <Bell className="w-5 h-5" />
             {unreadCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full ring-2 ring-[#f3f6f1]" />
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-red-600 text-white text-[10px] font-bold leading-none rounded-full ring-2 ring-[#f3f6f1] flex items-center justify-center tabular-nums">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
             )}
           </button>
 

@@ -95,6 +95,20 @@ function extractWeatherSnapshotText(weather: Record<string, unknown> | null | un
   return segments.join(' • ');
 }
 
+function getServerAudioSrc(welcomeData: WelcomeResponse | null): string | null {
+  if (!welcomeData?.voice?.available || typeof welcomeData.voice.audio_base64 !== 'string') {
+    return null;
+  }
+  const cleaned = welcomeData.voice.audio_base64.trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith('data:')) return cleaned;
+  const rawFmt = (welcomeData.voice.format || 'wav')
+    .replace(/[^a-z0-9]/gi, '')
+    .toLowerCase();
+  const mimeSubtype = rawFmt === 'mp3' ? 'mpeg' : rawFmt || 'wav';
+  return `data:audio/${mimeSubtype};base64,${cleaned.replace(/\s+/g, '')}`;
+}
+
 /**
  * Isolated controller + popup modal for the personalized Welcome API.
  * - Triggers immediately whenever a user logs in.
@@ -296,15 +310,13 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
 
   const playWelcomeVoice = useCallback(
     (isAutoPlay = false) => {
-      const base64 = welcomeData?.voice?.audio_base64;
-      if (!base64) return;
-      const format =
-        (welcomeData.voice?.format || 'wav').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'wav';
-      const src = base64.startsWith('data:') ? base64 : `data:audio/${format};base64,${base64}`;
+      const serverSrc = getServerAudioSrc(welcomeData);
+      if (!serverSrc) return;
 
       stopVoiceAudio();
+
       try {
-        const audio = new Audio(src);
+        const audio = new Audio(serverSrc);
         audioRef.current = audio;
         audio.onended = () => {
           audioRef.current = null;
@@ -315,15 +327,16 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
           setIsAudioPlaying(false);
         };
         setIsAudioPlaying(true);
-        audio.play().catch(() => {
+        audio.play().catch((err) => {
           if (audioRef.current === audio) {
             audioRef.current = null;
           }
           setIsAudioPlaying(false);
 
-          if (isAutoPlay) {
-            // If browser autoplay policy blocked unmuted audio prior to interaction,
-            // resume automatically on the user's first pointer or key interaction.
+          const isNotAllowed =
+            err && typeof err === 'object' && 'name' in err && err.name === 'NotAllowedError';
+          if (isAutoPlay && isNotAllowed) {
+            // Browser autoplay policy blocked unmuted audio; resume on first user interaction.
             const resumeOnGesture = () => {
               clearGestureListener();
               if (!audioRef.current) {
@@ -345,17 +358,17 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
     [clearGestureListener, stopVoiceAudio, welcomeData]
   );
 
-  // Auto-play voice greeting whenever the welcome modal opens with audio
+  // Auto-play voice greeting whenever the welcome modal opens with available server audio
   useEffect(() => {
     if (!isOpen) {
       autoPlayedSigRef.current = null;
       clearGestureListener();
       return;
     }
-    const base64 = welcomeData?.voice?.audio_base64;
-    if (!welcomeData?.voice?.available || !base64) return;
+    const serverSrc = getServerAudioSrc(welcomeData);
+    if (!serverSrc) return;
 
-    const sig = `${welcomeData.session_id || ''}:${welcomeData.generated_at || ''}:${base64.slice(0, 32)}`;
+    const sig = `${welcomeData?.session_id || ''}:${welcomeData?.generated_at || ''}:${serverSrc.slice(0, 32)}`;
     if (autoPlayedSigRef.current === sig) return;
     autoPlayedSigRef.current = sig;
 
@@ -382,7 +395,7 @@ export const WelcomePopupModal: React.FC<WelcomePopupModalProps> = memo(({ onOpe
   const alerts = Array.isArray(welcomeData.weather_alerts)
     ? welcomeData.weather_alerts.slice(0, 3).map(normalizeAlertLabel)
     : [];
-  const hasVoiceAudio = Boolean(welcomeData.voice?.available && welcomeData.voice?.audio_base64);
+  const hasVoiceAudio = Boolean(getServerAudioSrc(welcomeData));
 
   return (
     <div

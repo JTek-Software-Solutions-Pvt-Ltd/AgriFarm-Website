@@ -214,7 +214,12 @@ export function getExistingFarmerCrops(
       if (!existing.label && plot.crop_name) {
         existing.label = plot.crop_name.trim();
       }
-      if (user.farmingDetailsId && plot.id === user.farmingDetailsId) {
+      if (
+        plot.primary_crop === 1 ||
+        (user.farmingDetailsId &&
+          plot.id === user.farmingDetailsId &&
+          existing.primaryRecord?.primary_crop !== 1)
+      ) {
         existing.primaryRecord = plot;
       }
     } else {
@@ -249,6 +254,8 @@ export function getExistingFarmerCrops(
 
 /**
  * Resolves Primary Crop ID among existing crops:
+ * - Strictly enforces a single primary crop per user.
+ * - Prefers an explicit `primary_crop === 1` record if present.
  * - If only 1 existing crop exists, that crop is always primary.
  * - If multiple exist, keeps `user.cropId` if it matches an existing crop, otherwise defaults to the first crop.
  */
@@ -256,6 +263,16 @@ export function resolvePrimaryCropId(
   user: UserProfile | null | undefined,
   existingCrops: ExistingFarmerCrop[]
 ): number {
+  const flaggedCrop = existingCrops.find((c) => c.primaryRecord?.primary_crop === 1);
+  if (flaggedCrop) {
+    return flaggedCrop.id;
+  }
+  const flaggedPlot = Array.isArray(user?.farmingDetails)
+    ? user.farmingDetails.find((p) => p && p.primary_crop === 1 && p.crop_id > 0)
+    : undefined;
+  if (flaggedPlot && (existingCrops.length === 0 || existingCrops.some((c) => c.id === flaggedPlot.crop_id))) {
+    return flaggedPlot.crop_id;
+  }
   if (existingCrops.length === 1) {
     return existingCrops[0].id;
   }

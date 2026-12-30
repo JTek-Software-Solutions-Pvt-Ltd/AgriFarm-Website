@@ -291,7 +291,9 @@ export async function addCalendarTaskApi(
     );
   }
 
-  const normalized = normalizeCalendarTaskRecord(json?.data, fallback);
+  const rawTask =
+    json?.data?.task && typeof json.data.task === 'object' ? json.data.task : json?.data;
+  const normalized = normalizeCalendarTaskRecord(rawTask, fallback);
   if (!normalized) {
     throw new Error('Calendar task created, but server response was missing task details.');
   }

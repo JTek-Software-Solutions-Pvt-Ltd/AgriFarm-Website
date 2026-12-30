@@ -5,8 +5,10 @@
 
 import {
   API_BASE_URL,
+  BACKEND_ORIGIN,
   CROP_PRICE_COMPARE_API_PATH,
   DEFAULT_API_HEADERS,
+  MARKET_FORECAST_PREDICT_API_PATH,
   NEAREST_MANDIS_API_PATH,
   apiFetch,
 } from '../../../shared/config/api';
@@ -14,6 +16,8 @@ import {
   CropPriceCompareRecord,
   CropPriceCompareResponse,
   CropPriceHistoryEntry,
+  MarketForecastPrediction,
+  MarketForecastResponse,
   NearestMandiRecord,
   NearestMandisResponse,
   NearestMandisSearchType,
@@ -36,11 +40,21 @@ export interface FetchCropPriceCompareParams {
   force?: boolean;
 }
 
+export interface FetchMarketForecastParams {
+  cropId: number;
+  mandiId: number;
+  forecastDays?: number;
+  force?: boolean;
+}
+
 const MANDIS_CACHE_TTL_MS = 120_000;
 const mandisCache = new Map<string, { data: NearestMandisResponse; fetchedAt: number }>();
 const inFlightMandis = new Map<string, Promise<NearestMandisResponse>>();
 const compareCache = new Map<string, { data: CropPriceCompareResponse; fetchedAt: number }>();
 const inFlightCompare = new Map<string, Promise<CropPriceCompareResponse>>();
+const forecastCache = new Map<string, { data: MarketForecastResponse; fetchedAt: number }>();
+const inFlightForecast = new Map<string, Promise<MarketForecastResponse>>();
+let forecastProxyUnavailable = false;
 
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
@@ -456,6 +470,233 @@ export async function fetchCropPriceCompareApi(
       inFlightCompare.delete(cacheKey);
     });
     inFlightCompare.set(cacheKey, pending);
+  }
+
+  return awaitWithSignal(pending, signal);
+}
+
+function normalizeForecastConfidence(raw: unknown): string | number | null {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim().toLowerCase();
+  return toFiniteNumber(raw);
+}
+
+function normalizeForecastPrediction(raw: any): MarketForecastPrediction | null {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const dateStr =
+    typeof raw.forecast_date === 'string' && raw.forecast_date.trim()
+      ? raw.forecast_date.trim()
+      : typeof raw.date === 'string' && raw.date.trim()
+        ? raw.date.trim()
+        : typeof raw.market_date === 'string' && raw.market_date.trim()
+          ? raw.market_date.trim()
+          : '';
+
+  const predictedPrice = toFiniteNumber(
+    raw.predicted_modal_price ??
+      raw.predicted_price ??
+      raw.price ??
+      raw.modal_price ??
+      raw.forecast_price ??
+      raw.yhat
+  );
+  if (!dateStr || predictedPrice === null) return null;
+
+  return {
+    date: dateStr,
+    forecast_step: toFiniteNumber(raw.forecast_step),
+    predicted_price: predictedPrice,
+    lower_bound: toFiniteNumber(raw.lower_bound ?? raw.min_price ?? raw.yhat_lower ?? raw.low),
+    upper_bound: toFiniteNumber(raw.upper_bound ?? raw.max_price ?? raw.yhat_upper ?? raw.high),
+    confidence: normalizeForecastConfidence(raw.confidence ?? raw.confidence_score),
+    advisory_recommendation:
+      typeof raw.advisory_recommendation === 'string' && raw.advisory_recommendation.trim()
+        ? raw.advisory_recommendation.trim()
+        : null,
+    advisory_eligible:
+      typeof raw.advisory_eligible === 'boolean' ? raw.advisory_eligible : null,
+  };
+}
+
+/**
+ * Fetches aggregated price forecast via POST /ai/api/v1/market/forecast/predict-aggregated.
+ * Deduplicates concurrent identical requests and caches responses briefly.
+ */
+export async function fetchMarketForecastApi(
+  params: FetchMarketForecastParams,
+  signal?: AbortSignal
+): Promise<MarketForecastResponse> {
+  const cropId = Math.trunc(params.cropId);
+  const mandiId = Math.trunc(params.mandiId);
+  const forecastDays =
+    typeof params.forecastDays === 'number' &&
+    Number.isFinite(params.forecastDays) &&
+    params.forecastDays > 0
+      ? Math.min(90, Math.trunc(params.forecastDays))
+      : 7;
+
+  const cacheKey = `${cropId}|${mandiId}|${forecastDays}`;
+
+  if (!params.force) {
+    const cached = forecastCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < MANDIS_CACHE_TTL_MS) {
+      return awaitWithSignal(Promise.resolve(cached.data), signal);
+    }
+  } else {
+    forecastCache.delete(cacheKey);
+  }
+
+  let pending = !params.force ? inFlightForecast.get(cacheKey) : undefined;
+  if (!pending) {
+    pending = (async () => {
+      const requestInit: RequestInit = {
+        method: 'POST',
+        headers: {
+          ...DEFAULT_API_HEADERS,
+        },
+        body: JSON.stringify({
+          crop_id: cropId,
+          mandi_id: mandiId,
+          forecast_days: forecastDays,
+        }),
+      };
+
+      const directForecastUrl = `${BACKEND_ORIGIN}${MARKET_FORECAST_PREDICT_API_PATH}`;
+      const proxyForecastUrl = `${API_BASE_URL}${MARKET_FORECAST_PREDICT_API_PATH}`;
+
+      let response: Response | null = null;
+      let json: any = null;
+
+      // Prefer same-origin proxy first (works on AI Studio / preview domains without CORS).
+      if (!forecastProxyUnavailable) {
+        response = await apiFetch(proxyForecastUrl, requestInit, 'api').catch(() => null);
+        json = response ? await response.json().catch(() => null) : null;
+      }
+
+      // If the local proxy returns 404 (e.g. an older server routing /ai/* to Azure APIM) or non-JSON,
+      // call the real Swagger endpoint on ksheerabdidairy.com directly (CORS allows http://localhost:3000).
+      if (
+        forecastProxyUnavailable ||
+        !response ||
+        response.status === 404 ||
+        json === null
+      ) {
+        if (proxyForecastUrl !== directForecastUrl) {
+          const directResponse = await fetch(directForecastUrl, {
+            ...requestInit,
+            cache: 'no-store',
+          }).catch(() => null);
+          const directJson = directResponse
+            ? await directResponse.json().catch(() => null)
+            : null;
+          if (directResponse && (!response || directResponse.ok || directJson !== null)) {
+            if (response && response.status === 404 && directResponse.ok) {
+              forecastProxyUnavailable = true;
+            }
+            response = directResponse;
+            json = directJson;
+          }
+        }
+      }
+
+      if (!response) {
+        throw new Error('Unable to reach market price forecast service.');
+      }
+
+      if (!response.ok) {
+        const rawMsg =
+          typeof json?.message === 'string' && json.message.trim()
+            ? json.message.trim()
+            : typeof json?.detail === 'string' && json.detail.trim()
+              ? json.detail.trim()
+              : '';
+        const errMsg =
+          rawMsg || `Failed to fetch market price forecast (HTTP ${response.status}).`;
+        throw new Error(errMsg);
+      }
+
+      const rawPredictions = Array.isArray(json?.predictions)
+        ? json.predictions
+        : Array.isArray(json?.data?.predictions)
+          ? json.data.predictions
+          : [];
+      const predictions: MarketForecastPrediction[] = rawPredictions
+        .map(normalizeForecastPrediction)
+        .filter(
+          (item: MarketForecastPrediction | null): item is MarketForecastPrediction => item !== null
+        );
+
+      const status =
+        typeof json?.status === 'string' && json.status.trim()
+          ? json.status.trim()
+          : predictions.length > 0
+            ? 'success'
+            : 'no_data';
+
+      const message =
+        typeof json?.message === 'string' && json.message.trim()
+          ? json.message.trim()
+          : predictions.length === 0
+            ? 'No historical aggregated price data found.'
+            : 'Price forecast retrieved successfully.';
+
+      const result: MarketForecastResponse = {
+        status,
+        message,
+        predictions,
+        crop_id: toFiniteNumber(json?.crop_id),
+        crop_name:
+          typeof json?.crop_name === 'string' && json.crop_name.trim()
+            ? json.crop_name.trim()
+            : null,
+        mandi_id: toFiniteNumber(json?.mandi_id),
+        mandi_name:
+          typeof json?.mandi_name === 'string' && json.mandi_name.trim()
+            ? json.mandi_name.trim()
+            : null,
+        price_unit:
+          typeof json?.price_unit === 'string' && json.price_unit.trim()
+            ? json.price_unit.trim()
+            : null,
+        forecast_days: toFiniteNumber(json?.forecast_days),
+        forecast_type:
+          typeof json?.forecast_type === 'string' && json.forecast_type.trim()
+            ? json.forecast_type.trim()
+            : null,
+        aggregation_method:
+          typeof json?.aggregation_method === 'string' && json.aggregation_method.trim()
+            ? json.aggregation_method.trim()
+            : null,
+        latest_actual_modal_price: toFiniteNumber(json?.latest_actual_modal_price),
+        latest_market_date:
+          typeof json?.latest_market_date === 'string' && json.latest_market_date.trim()
+            ? json.latest_market_date.trim()
+            : null,
+        history_count: toFiniteNumber(json?.history_count),
+        source_record_count: toFiniteNumber(json?.source_record_count),
+        model:
+          typeof json?.model === 'string' && json.model.trim() ? json.model.trim() : null,
+        mae: toFiniteNumber(json?.mae),
+        rmse: toFiniteNumber(json?.rmse),
+        smape: toFiniteNumber(json?.smape),
+        wape: toFiniteNumber(json?.wape),
+        evaluation_points: toFiniteNumber(json?.evaluation_points),
+        validation_origins: toFiniteNumber(json?.validation_origins),
+        confidence: normalizeForecastConfidence(json?.confidence),
+        advisory_recommendation:
+          typeof json?.advisory_recommendation === 'string' && json.advisory_recommendation.trim()
+            ? json.advisory_recommendation.trim()
+            : null,
+        advisory_eligible:
+          typeof json?.advisory_eligible === 'boolean' ? json.advisory_eligible : null,
+      };
+
+      forecastCache.set(cacheKey, { data: result, fetchedAt: Date.now() });
+      return result;
+    })().finally(() => {
+      inFlightForecast.delete(cacheKey);
+    });
+    inFlightForecast.set(cacheKey, pending);
   }
 
   return awaitWithSignal(pending, signal);

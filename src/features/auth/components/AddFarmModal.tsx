@@ -43,11 +43,15 @@ import {
   CROP_CATEGORY_OPTIONS,
   FARMING_TYPE_OPTIONS,
   IRRIGATION_METHOD_OPTIONS,
-  SEASON_OPTIONS,
   SOIL_TYPE_OPTIONS,
   SOWING_METHOD_OPTIONS,
   WATER_SOURCE_OPTIONS,
 } from './FarmingFormsSection';
+import {
+  CROP_SEASON_OPTIONS,
+  CROP_SEASON_VALUE_SET,
+  formatCropSeasonLabel,
+} from '../../../shared/data/seasons';
 
 interface AddFarmModalProps {
   isOpen: boolean;
@@ -118,7 +122,7 @@ function createInitialDraft(
       sowingMethod: editingCrop.sowing_method || '',
       waterSource: editingCrop.water_source || '',
       agricultureYear: editingCrop.agriculture_year || '',
-      season: editingCrop.season || '',
+      season: (editingCrop.season || '').trim().toLowerCase(),
       cropCategory: editingCrop.crop_category || '',
       isPrimaryCrop: editingCrop.primary_crop === 1,
     };
@@ -392,8 +396,8 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
         }
 
         const normalizedSeason = draft.season.trim().toLowerCase();
-        if (normalizedSeason && normalizedSeason !== 'kharif' && normalizedSeason !== 'rabi') {
-          setFormError('Season must be either Kharif or Rabi.');
+        if (normalizedSeason && !CROP_SEASON_VALUE_SET.has(normalizedSeason)) {
+          setFormError('Please select a valid crop season.');
           return;
         }
 
@@ -500,12 +504,24 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
     const soilTypeChoices = buildOptionsWithCurrent(SOIL_TYPE_OPTIONS, draft.soilType);
     const sowingMethodChoices = buildOptionsWithCurrent(SOWING_METHOD_OPTIONS, draft.sowingMethod);
     const waterSourceChoices = buildOptionsWithCurrent(WATER_SOURCE_OPTIONS, draft.waterSource);
-    const seasonChoices = SEASON_OPTIONS;
     const categoryChoices = buildOptionsWithCurrent(CROP_CATEGORY_OPTIONS, draft.cropCategory);
     const isSelectedCropAlreadyAdded =
       !isEditMode && draft.cropId > 0 && existingCropIds.has(draft.cropId);
     const selectedCropLabel =
       cropOptions.find((c) => c.id === draft.cropId)?.label || 'This crop';
+    const otherPrimaryCrop = useMemo(
+      () =>
+        farmingDetails.find(
+          (item) =>
+            item.primary_crop === 1 && (!editingCrop || item.id !== editingCrop.id)
+        ) ?? null,
+      [editingCrop, farmingDetails]
+    );
+    const otherPrimaryCropLabel = otherPrimaryCrop
+      ? otherPrimaryCrop.crop_name ||
+        cropOptions.find((c) => c.id === otherPrimaryCrop.crop_id)?.label ||
+        `Crop #${otherPrimaryCrop.crop_id}`
+      : '';
 
     return (
       <div
@@ -964,14 +980,33 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
                     id="modal-add-crop-season"
                     value={draft.season}
                     onChange={(e) => updateField('season', e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-medium text-slate-900 cursor-pointer capitalize"
+                    className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-medium text-slate-900 cursor-pointer"
                   >
                     <option value="">Select season</option>
-                    {seasonChoices.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt.charAt(0).toUpperCase() + opt.slice(1)}
-                      </option>
-                    ))}
+                    {draft.season && !CROP_SEASON_VALUE_SET.has(draft.season.trim().toLowerCase()) && (
+                      <option value={draft.season}>{draft.season}</option>
+                    )}
+                    <optgroup label="Major Seasons">
+                      {CROP_SEASON_OPTIONS.filter((opt) => opt.group === 'major').map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {formatCropSeasonLabel(opt)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="General">
+                      {CROP_SEASON_OPTIONS.filter((opt) => opt.group === 'general').map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {formatCropSeasonLabel(opt)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Regional">
+                      {CROP_SEASON_OPTIONS.filter((opt) => opt.group === 'regional').map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {formatCropSeasonLabel(opt)}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
 
@@ -1015,7 +1050,7 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
                   </select>
                 </div>
 
-                <div className="flex items-end pb-1">
+                <div className="flex flex-col justify-end gap-1 pb-1">
                   <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-[#d5e7db] bg-[#f8faf7] w-full cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -1027,6 +1062,12 @@ export const AddFarmModal: React.FC<AddFarmModalProps> = memo(
                       Set as Primary Crop
                     </span>
                   </label>
+                  {draft.isPrimaryCrop && otherPrimaryCrop && (
+                    <span className="text-[11px] text-amber-800 px-1">
+                      Only 1 primary crop is allowed per user. This will replace{' '}
+                      <strong>{otherPrimaryCropLabel}</strong> as your primary crop.
+                    </span>
+                  )}
                 </div>
               </div>
 

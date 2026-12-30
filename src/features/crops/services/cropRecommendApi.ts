@@ -83,6 +83,10 @@ export function buildCropRecommendPayload(
     typeof input.user_id === 'number' && Number.isFinite(input.user_id) && input.user_id > 0
       ? Math.trunc(input.user_id)
       : 1;
+  const farmId =
+    typeof input.farm_id === 'number' && Number.isFinite(input.farm_id) && input.farm_id > 0
+      ? Math.trunc(input.farm_id)
+      : undefined;
   const location = cleanOptionalText(input.location);
   const state = cleanOptionalText(input.state);
   const district = cleanOptionalText(input.district);
@@ -108,6 +112,7 @@ export function buildCropRecommendPayload(
 
   return {
     user_id: userId,
+    ...(farmId !== undefined ? { farm_id: farmId } : {}),
     ...(location ? { location } : {}),
     ...(state ? { state } : {}),
     ...(district ? { district } : {}),
@@ -261,6 +266,7 @@ export async function fetchCropRecommendationsApi(
 
 export function buildDefaultCropRecommendInput(params: {
   userId: number | null;
+  farmId?: number | null;
   locationLabel?: string;
   state?: string;
   district?: string;
@@ -273,6 +279,7 @@ export function buildDefaultCropRecommendInput(params: {
 }): CropRecommendRequest {
   const {
     userId,
+    farmId,
     locationLabel,
     state,
     district,
@@ -316,8 +323,20 @@ export function buildDefaultCropRecommendInput(params: {
 
   const resolvedSeason = seasonLabel ? seasonLabel.trim().split(/\s+/)[0] : undefined;
 
+  const resolvedFarmIdCandidate =
+    activeFarmPlot?.farm_id ??
+    farmId ??
+    user?.farmingDetails?.find((d) => typeof d.farm_id === 'number' && d.farm_id > 0)?.farm_id;
+  const resolvedFarmId =
+    typeof resolvedFarmIdCandidate === 'number' &&
+    Number.isFinite(resolvedFarmIdCandidate) &&
+    resolvedFarmIdCandidate > 0
+      ? Math.trunc(resolvedFarmIdCandidate)
+      : undefined;
+
   return {
     user_id: userId && userId > 0 ? Math.trunc(userId) : 1,
+    ...(resolvedFarmId !== undefined ? { farm_id: resolvedFarmId } : {}),
     ...(resolvedLocation ? { location: resolvedLocation } : {}),
     ...(resolvedState ? { state: resolvedState } : {}),
     ...(resolvedDistrict ? { district: resolvedDistrict } : {}),

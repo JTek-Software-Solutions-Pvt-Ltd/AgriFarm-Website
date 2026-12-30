@@ -14,15 +14,24 @@ import { setActiveTab as setActiveTabAction } from '../../../app/store/uiSlice';
 import {
   decodeJwtPayload,
   fetchCropList,
+  fetchFarmingDetails,
+  getExistingFarmerCrops,
   resolveNumericUserId,
+  resolvePrimaryCropId,
   selectAuthToken,
   selectAuthUser,
   selectCropOptionsUi,
+  selectFarmsUi,
   selectIsAuthenticated,
 } from '../../auth';
 import { selectWeatherUi } from '../../weather';
 import { useNearestMandis } from '../hooks/useNearestMandis';
 import { useCropPriceCompare } from '../hooks/useCropPriceCompare';
+import { useMarketForecast } from '../hooks/useMarketForecast';
+import {
+  fetchCropPriceCompareApi,
+  fetchNearestMandisApi,
+} from '../services/mandiApi';
 import {
   formatMandiCompareRefLabel,
   formatMandiMarketDate,
@@ -40,6 +49,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  TrendingUp,
 } from 'lucide-react';
 
 interface MarketPricesViewProps {
@@ -63,6 +73,8 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const user = useAppSelector(selectAuthUser);
   const token = useAppSelector(selectAuthToken);
   const { crops, cropsLoading, cropsLoaded, cropsError } = useAppSelector(selectCropOptionsUi);
+  const { farmingDetailsLoaded, farmingDetailsLoading, farmingDetailsError } =
+    useAppSelector(selectFarmsUi);
   const { location } = useAppSelector(selectWeatherUi);
 
   const triggerAi = onOpenDostAi || onOpenAiChat || (() => {});
@@ -74,6 +86,23 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       dispatch(fetchCropList());
     }
   }, [dispatch, cropsLoaded, cropsLoading, cropsError]);
+
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      !farmingDetailsLoaded &&
+      !farmingDetailsLoading &&
+      !farmingDetailsError
+    ) {
+      dispatch(fetchFarmingDetails());
+    }
+  }, [
+    dispatch,
+    farmingDetailsError,
+    farmingDetailsLoaded,
+    farmingDetailsLoading,
+    isAuthenticated,
+  ]);
 
   const decodedJwt = useMemo(() => (token ? decodeJwtPayload(token) : null), [token]);
   const resolvedAuthUserId = useMemo(() => {
@@ -92,32 +121,55 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     [location.district, user?.district]
   );
 
+  const farmerCrops = useMemo(
+    () => (isAuthenticated ? getExistingFarmerCrops(user, crops) : []),
+    [crops, isAuthenticated, user]
+  );
+
+  const primaryCropId = useMemo(
+    () => (isAuthenticated ? resolvePrimaryCropId(user, farmerCrops) : 0),
+    [farmerCrops, isAuthenticated, user]
+  );
+
+  const primaryCropLabel = useMemo(() => {
+    if (!primaryCropId) return '';
+    return (
+      farmerCrops.find((c) => c.id === primaryCropId)?.label ||
+      crops.find((c) => c.id === primaryCropId)?.label ||
+      user?.primaryCrop ||
+      `Crop #${primaryCropId}`
+    );
+  }, [crops, farmerCrops, primaryCropId, user?.primaryCrop]);
+
   const cropOptions = useMemo(() => {
     const base = [...crops];
-    if (user?.cropId && !base.some((c) => c.id === user.cropId)) {
-      base.unshift({ id: user.cropId, label: user.primaryCrop || `Crop #${user.cropId}` });
+    if (primaryCropId > 0 && !base.some((c) => c.id === primaryCropId)) {
+      base.unshift({ id: primaryCropId, label: primaryCropLabel || `Crop #${primaryCropId}` });
     }
     return base;
-  }, [crops, user?.cropId, user?.primaryCrop]);
+  }, [crops, primaryCropId, primaryCropLabel]);
 
   const quickCrops = useMemo(() => {
     if (cropOptions.length === 0) return [];
     const list = [...cropOptions];
-    if (user?.cropId) {
-      const idx = list.findIndex((c) => c.id === user.cropId);
+    if (primaryCropId > 0) {
+      const idx = list.findIndex((c) => c.id === primaryCropId);
       if (idx > 0) {
         const [owned] = list.splice(idx, 1);
         list.unshift(owned);
       }
     }
     return list.slice(0, 6);
-  }, [cropOptions, user?.cropId]);
+  }, [cropOptions, primaryCropId]);
 
   const [selectedCropId, setSelectedCropId] = useState<number>(() =>
-    user?.cropId && user.cropId > 0 ? user.cropId : 0
+    primaryCropId > 0 ? primaryCropId : 0
   );
   const [compareDays, setCompareDays] = useState<number>(2);
+  const [forecastDays, setForecastDays] = useState<number>(7);
+  const [selectedForecastMandiId, setSelectedForecastMandiId] = useState<number>(0);
   const hasManualCropSelectionRef = useRef(false);
+  const hasManualForecastMandiRef = useRef(false);
 
   const [manualDistrictsList, setManualDistrictsList] = useState<LocationDistrictItem[]>([]);
   const [manualDistrictsLoading, setManualDistrictsLoading] = useState(false);
@@ -143,12 +195,18 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
   useEffect(() => {
     if (hasManualCropSelectionRef.current) return;
-    if (user?.cropId && user.cropId > 0) {
-      setSelectedCropId(user.cropId);
+    if (primaryCropId > 0) {
+      setSelectedCropId(primaryCropId);
     } else if (cropOptions.length > 0 && selectedCropId <= 0) {
       setSelectedCropId(cropOptions[0].id);
     }
-  }, [cropOptions, selectedCropId, user?.cropId]);
+  }, [cropOptions, primaryCropId, selectedCropId]);
+
+  // Reset forecast mandi selection when active crop changes
+  useEffect(() => {
+    hasManualForecastMandiRef.current = false;
+    setSelectedForecastMandiId(0);
+  }, [selectedCropId]);
 
   const {
     stateId: resolvedDefaultStateId,
@@ -233,6 +291,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   }, [districtsList, effectiveDistrictId, hasManualLocation, userDefaultDistrictName]);
 
   const mandiUserId = resolvedAuthUserId ?? 3;
+  const waitingForProfileOrLocation =
+    (!hasManualLocation && resolvingDefaultLocation) ||
+    (isAuthenticated &&
+      (resolvedAuthUserId === null || (!farmingDetailsLoaded && !farmingDetailsError)));
 
   const {
     mandis: nearestMandis,
@@ -247,9 +309,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     stateId: effectiveStateId,
     districtId: effectiveDistrictId,
     enabled: selectedCropId > 0,
-    waitingForDeps:
-      (!hasManualLocation && resolvingDefaultLocation) ||
-      (isAuthenticated && resolvedAuthUserId === null),
+    waitingForDeps: waitingForProfileOrLocation,
   });
 
   const {
@@ -265,9 +325,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     stateId: effectiveStateId,
     districtId: effectiveDistrictId,
     enabled: selectedCropId > 0,
-    waitingForDeps:
-      (!hasManualLocation && resolvingDefaultLocation) ||
-      (isAuthenticated && resolvedAuthUserId === null),
+    waitingForDeps: waitingForProfileOrLocation,
   });
 
   const mandisNotFound = !mandisLoading && !mandisError && nearestMandis.length === 0;
@@ -277,10 +335,10 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     return (
       nearestMandis[0]?.crop_name ||
       cropOptions.find((c) => c.id === selectedCropId)?.label ||
-      (selectedCropId === user?.cropId ? user?.primaryCrop : undefined) ||
+      (selectedCropId === primaryCropId ? primaryCropLabel : undefined) ||
       'Selected Crop'
     );
-  }, [cropOptions, nearestMandis, selectedCropId, user?.cropId, user?.primaryCrop]);
+  }, [cropOptions, nearestMandis, primaryCropId, primaryCropLabel, selectedCropId]);
 
   const enrichedNearestMandis = useMemo(() => {
     if (nearestMandis.length === 0) return [];
@@ -330,6 +388,309 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
       latestDate,
     };
   }, [enrichedNearestMandis]);
+
+  interface ForecastMandiOption {
+    mandi_id: number;
+    mandi_name: string;
+    district_name: string;
+    state_name?: string;
+    modal_price: number;
+    price_unit: string;
+    market_date?: string;
+    isFallback?: boolean;
+  }
+
+  const localForecastMandiOptions = useMemo<ForecastMandiOption[]>(() => {
+    const byId = new Map<number, ForecastMandiOption>();
+    // Put recent compare mandis first so forecast starts with fresh active market data
+    const sortedComparisons = [...priceComparisons].sort((a, b) =>
+      (b.market_date || '').localeCompare(a.market_date || '')
+    );
+    for (const cmp of sortedComparisons) {
+      if (cmp.mandi_id > 0 && !byId.has(cmp.mandi_id)) {
+        byId.set(cmp.mandi_id, {
+          mandi_id: cmp.mandi_id,
+          mandi_name: cmp.mandi_name,
+          district_name: cmp.district_name,
+          state_name: cmp.state_name,
+          modal_price: cmp.modal_price,
+          price_unit: cmp.price_unit,
+          market_date: cmp.market_date,
+        });
+      }
+    }
+    for (const row of enrichedNearestMandis) {
+      if (row.mandi_id > 0 && !byId.has(row.mandi_id)) {
+        byId.set(row.mandi_id, {
+          mandi_id: row.mandi_id,
+          mandi_name: row.mandi_name,
+          district_name: row.district_name,
+          state_name: row.state_name,
+          modal_price: row.modal_price,
+          price_unit: row.price_unit,
+          market_date: row.market_date,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [enrichedNearestMandis, priceComparisons]);
+
+  // Fallback discovery: when the user's district/state has no quotes for their primary/selected crop
+  // (e.g. Alasande gram in Telangana), fetch active national mandis so the forecast API still runs.
+  const [fallbackForecastMandis, setFallbackForecastMandis] = useState<ForecastMandiOption[]>([]);
+  const [fallbackMandisLoading, setFallbackMandisLoading] = useState<boolean>(false);
+  const localQueryKey = `${selectedCropId}|${effectiveStateId ?? 0}|${effectiveDistrictId ?? 0}|${compareDays}`;
+  const sawLoadingForKeyRef = useRef<string>('');
+  const [fallbackReadyKey, setFallbackReadyKey] = useState<string>('');
+  useEffect(() => {
+    if (mandisLoading || compareLoading) {
+      sawLoadingForKeyRef.current = localQueryKey;
+      return;
+    }
+    if (
+      !waitingForProfileOrLocation &&
+      selectedCropId > 0 &&
+      sawLoadingForKeyRef.current === localQueryKey
+    ) {
+      setFallbackReadyKey(localQueryKey);
+    }
+  }, [compareLoading, localQueryKey, mandisLoading, selectedCropId, waitingForProfileOrLocation]);
+
+  const waitingForLocalMandis =
+    waitingForProfileOrLocation ||
+    mandisLoading ||
+    compareLoading ||
+    fallbackReadyKey !== localQueryKey;
+
+  useEffect(() => {
+    if (selectedCropId <= 0 || localForecastMandiOptions.length > 0) {
+      setFallbackForecastMandis([]);
+      setFallbackMandisLoading(false);
+      return;
+    }
+    if (waitingForLocalMandis) {
+      return;
+    }
+
+    let cancelled = false;
+    setFallbackMandisLoading(true);
+
+    (async () => {
+      const byId = new Map<number, ForecastMandiOption>();
+      try {
+        const cmpRes = await fetchCropPriceCompareApi({ cropId: selectedCropId, days: 7 });
+        if (Array.isArray(cmpRes.data)) {
+          const sortedCmp = [...cmpRes.data].sort((a, b) =>
+            (b.market_date || '').localeCompare(a.market_date || '')
+          );
+          for (const cmp of sortedCmp) {
+            if (cmp.mandi_id > 0 && !byId.has(cmp.mandi_id)) {
+              byId.set(cmp.mandi_id, {
+                mandi_id: cmp.mandi_id,
+                mandi_name: cmp.mandi_name,
+                district_name: cmp.district_name,
+                state_name: cmp.state_name,
+                modal_price: cmp.modal_price,
+                price_unit: cmp.price_unit,
+                market_date: cmp.market_date,
+                isFallback: true,
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore compare fallback error and try nearest-mandis below
+      }
+
+      if (!cancelled && byId.size === 0) {
+        try {
+          const nearRes = await fetchNearestMandisApi({
+            userId: mandiUserId,
+            cropId: selectedCropId,
+          });
+          if (Array.isArray(nearRes.data)) {
+            for (const row of nearRes.data) {
+              if (row.mandi_id > 0 && !byId.has(row.mandi_id)) {
+                byId.set(row.mandi_id, {
+                  mandi_id: row.mandi_id,
+                  mandi_name: row.mandi_name,
+                  district_name: row.district_name,
+                  state_name: row.state_name,
+                  modal_price: row.modal_price,
+                  price_unit: row.price_unit,
+                  market_date: row.market_date,
+                  isFallback: true,
+                });
+              }
+            }
+          }
+        } catch {
+          // Leave empty if both national fallbacks fail
+        }
+      }
+
+      if (!cancelled) {
+        setFallbackForecastMandis(Array.from(byId.values()));
+      }
+    })().finally(() => {
+      if (!cancelled) setFallbackMandisLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [localForecastMandiOptions.length, mandiUserId, selectedCropId, waitingForLocalMandis]);
+
+  const forecastMandiOptions =
+    localForecastMandiOptions.length > 0 ? localForecastMandiOptions : fallbackForecastMandis;
+
+  const effectiveForecastMandiId = useMemo(() => {
+    if (
+      selectedForecastMandiId > 0 &&
+      forecastMandiOptions.some((m) => m.mandi_id === selectedForecastMandiId)
+    ) {
+      return selectedForecastMandiId;
+    }
+    return forecastMandiOptions[0]?.mandi_id || 0;
+  }, [forecastMandiOptions, selectedForecastMandiId]);
+
+  const activeForecastMandi = useMemo(
+    () => forecastMandiOptions.find((m) => m.mandi_id === effectiveForecastMandiId) || null,
+    [effectiveForecastMandiId, forecastMandiOptions]
+  );
+
+  const {
+    data: forecastData,
+    status: forecastStatus,
+    message: forecastMessage,
+    predictions: forecastPredictions,
+    loading: forecastLoading,
+    error: forecastError,
+    refetch: refetchForecast,
+  } = useMarketForecast({
+    cropId: selectedCropId,
+    mandiId: effectiveForecastMandiId,
+    forecastDays,
+    enabled: selectedCropId > 0 && effectiveForecastMandiId > 0,
+  });
+
+  // Bounded auto-advance: if the initially auto-selected mandi returns stale_history or no_data,
+  // try up to 2 alternative candidate mandis automatically (only when user hasn't picked one manually).
+  const autoTriedMandisRef = useRef<{ cropId: number; ids: number[] }>({ cropId: 0, ids: [] });
+  useEffect(() => {
+    if (autoTriedMandisRef.current.cropId !== selectedCropId) {
+      autoTriedMandisRef.current = { cropId: selectedCropId, ids: [] };
+    }
+    if (
+      hasManualForecastMandiRef.current ||
+      forecastLoading ||
+      effectiveForecastMandiId <= 0 ||
+      forecastPredictions.length > 0
+    ) {
+      return;
+    }
+    if (forecastStatus !== 'stale_history' && forecastStatus !== 'no_data') {
+      return;
+    }
+    const tried = autoTriedMandisRef.current.ids;
+    if (!tried.includes(effectiveForecastMandiId)) {
+      tried.push(effectiveForecastMandiId);
+    }
+    if (tried.length >= 3) return;
+    const nextCandidate = forecastMandiOptions.find((m) => !tried.includes(m.mandi_id));
+    if (nextCandidate) {
+      setSelectedForecastMandiId(nextCandidate.mandi_id);
+    }
+  }, [
+    effectiveForecastMandiId,
+    forecastLoading,
+    forecastMandiOptions,
+    forecastPredictions.length,
+    forecastStatus,
+    selectedCropId,
+  ]);
+
+  const forecastHasRange = useMemo(
+    () =>
+      forecastPredictions.some(
+        (p) =>
+          (typeof p.lower_bound === 'number' && Number.isFinite(p.lower_bound)) ||
+          (typeof p.upper_bound === 'number' && Number.isFinite(p.upper_bound))
+      ),
+    [forecastPredictions]
+  );
+
+  const forecastHasConfidence = useMemo(
+    () =>
+      forecastPredictions.some(
+        (p) =>
+          (typeof p.confidence === 'string' && p.confidence.trim().length > 0) ||
+          (typeof p.confidence === 'number' && Number.isFinite(p.confidence))
+      ),
+    [forecastPredictions]
+  );
+
+  const forecastUnitLabel =
+    (forecastData?.price_unit || activeForecastMandi?.price_unit) === 'Quintal'
+      ? 'Qtl'
+      : forecastData?.price_unit || activeForecastMandi?.price_unit || 'Qtl';
+
+  const forecastBaseModal =
+    typeof forecastData?.latest_actual_modal_price === 'number' &&
+    forecastData.latest_actual_modal_price > 0
+      ? forecastData.latest_actual_modal_price
+      : activeForecastMandi?.modal_price ?? 0;
+
+  const forecastSummary = useMemo(() => {
+    if (forecastPredictions.length === 0) return null;
+    const prices = forecastPredictions.map((p) => p.predicted_price);
+    const minP = Math.min(...prices);
+    const maxP = Math.max(...prices);
+    const avgP = prices.reduce((acc, v) => acc + v, 0) / prices.length;
+    const firstP = prices[0];
+    const isFlat = Math.abs(maxP - minP) < 0.01;
+    const delta = forecastBaseModal > 0 ? avgP - forecastBaseModal : null;
+    const deltaPct =
+      delta !== null && forecastBaseModal > 0 ? (delta / forecastBaseModal) * 100 : null;
+    return {
+      minP,
+      maxP,
+      avgP,
+      firstP,
+      isFlat,
+      delta,
+      deltaPct,
+    };
+  }, [forecastBaseModal, forecastPredictions]);
+
+  const formatForecastPrice = (val: number) =>
+    val.toLocaleString('en-IN', {
+      minimumFractionDigits: Number.isInteger(val) ? 0 : 2,
+      maximumFractionDigits: 2,
+    });
+
+  const formatConfidenceDisplay = (raw: string | number | null | undefined) => {
+    if (typeof raw === 'string' && raw.trim()) {
+      const lower = raw.trim().toLowerCase();
+      const label = lower.charAt(0).toUpperCase() + lower.slice(1);
+      const tone =
+        lower === 'high'
+          ? 'text-[#175638]'
+          : lower === 'medium' || lower === 'moderate'
+            ? 'text-amber-700'
+            : lower === 'low'
+              ? 'text-red-700'
+              : 'text-slate-700';
+      return { label, tone };
+    }
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      const pct = raw <= 1 ? raw * 100 : raw;
+      const tone =
+        pct >= 75 ? 'text-[#175638]' : pct >= 50 ? 'text-amber-700' : 'text-red-700';
+      return { label: `${pct.toFixed(0)}%`, tone };
+    }
+    return null;
+  };
 
   const availableStates = statesList;
   const availableDistricts = districtsList;
@@ -385,14 +746,21 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             onClick={() => {
               refetchMandis();
               refetchCompare();
+              if (effectiveForecastMandiId > 0) refetchForecast();
             }}
-            disabled={mandisLoading || compareLoading}
+            disabled={mandisLoading || compareLoading || forecastLoading}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#d6e5d8] bg-[#f8faf7] hover:bg-[#edf5ef] text-xs font-semibold text-[#113e2e] transition cursor-pointer disabled:opacity-60 self-start shrink-0 whitespace-nowrap"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${mandisLoading || compareLoading ? 'animate-spin' : ''}`}
+              className={`w-3.5 h-3.5 ${
+                mandisLoading || compareLoading || forecastLoading ? 'animate-spin' : ''
+              }`}
             />
-            <span>{mandisLoading || compareLoading ? 'Refreshing...' : 'Refresh Prices'}</span>
+            <span>
+              {mandisLoading || compareLoading || forecastLoading
+                ? 'Refreshing...'
+                : 'Refresh Prices'}
+            </span>
           </button>
         </div>
 
@@ -423,6 +791,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 cropOptions.map((crop) => (
                   <option key={crop.id} value={crop.id}>
                     {crop.label}
+                    {isAuthenticated && primaryCropId === crop.id ? ' (Primary)' : ''}
                   </option>
                 ))
               )}
@@ -516,7 +885,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             <span className="text-slate-500 font-medium mr-1">Quick select:</span>
             {quickCrops.map((item) => {
               const active = selectedCropId === item.id;
-              const isOwned = Boolean(isUsingAccountUserId && user?.cropId === item.id);
+              const isOwned = Boolean(isUsingAccountUserId && primaryCropId === item.id);
               return (
                 <button
                   key={item.id}
@@ -987,6 +1356,373 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             </tbody>
           </table>
         </div>
+      </section>
+
+      {/* Aggregated Market Price Forecast (POST /ai/api/v1/market/forecast/predict-aggregated) */}
+      <section className="bg-white rounded-2xl border border-[#d6e5d8] overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#eef4ee] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#113e2e] shrink-0" />
+              <h2 className="font-serif font-bold text-lg text-[#113e2e]">
+                Price Forecast — {selectedCropName}
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Projected mandi price trend over the next {forecastDays} days
+              {activeForecastMandi ? ` for ${activeForecastMandi.mandi_name}` : ''}
+              {activeForecastMandi?.isFallback
+                ? ` (${[activeForecastMandi.district_name, activeForecastMandi.state_name]
+                    .filter(Boolean)
+                    .join(', ')} — nearest active market with quotes)`
+                : ''}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {forecastMandiOptions.length > 0 && (
+              <select
+                aria-label="Select mandi for price forecast"
+                value={effectiveForecastMandiId || ''}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (val > 0) {
+                    hasManualForecastMandiRef.current = true;
+                    setSelectedForecastMandiId(val);
+                  }
+                }}
+                className="h-9 px-3 rounded-lg border border-[#d5e7db] bg-[#f8faf7] focus:bg-white focus:border-[#113e2e] focus:outline-none text-xs font-medium text-slate-900 cursor-pointer max-w-[220px]"
+              >
+                {forecastMandiOptions.map((m) => (
+                  <option key={`fc-opt-${m.mandi_id}`} value={m.mandi_id}>
+                    {m.mandi_name}
+                    {m.district_name ? ` (${m.district_name})` : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              {[7, 14, 30].map((d) => (
+                <button
+                  key={`fc-days-${d}`}
+                  type="button"
+                  onClick={() => setForecastDays(d)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer tabular-nums ${
+                    forecastDays === d
+                      ? 'bg-[#113e2e] text-white'
+                      : 'bg-[#f4f7f5] text-slate-700 hover:bg-[#e6efe9]'
+                  }`}
+                >
+                  {d} Days
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={refetchForecast}
+              disabled={forecastLoading || effectiveForecastMandiId <= 0}
+              className="h-9 px-3 rounded-lg border border-[#d6e5d8] bg-[#f8faf7] hover:bg-[#edf5ef] text-xs font-semibold text-[#113e2e] inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${forecastLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+
+        {forecastError && (
+          <div
+            role="alert"
+            className="m-4 p-4 rounded-xl bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs text-red-700"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{forecastError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={refetchForecast}
+              className="px-3 py-1.5 rounded-lg bg-white border border-red-200 font-semibold text-red-800 hover:bg-red-100/50 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {effectiveForecastMandiId <= 0 ? (
+          fallbackMandisLoading || waitingForLocalMandis ? (
+            <div className="p-5 space-y-3 animate-pulse">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <div key={`fc-find-skel-${idx}`} className="flex items-center justify-between gap-4">
+                  <div className="h-3.5 w-32 bg-slate-200 rounded" />
+                  <div className="h-3.5 w-24 bg-slate-200 rounded" />
+                  <div className="h-3.5 w-20 bg-slate-100 rounded" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="py-8 px-6 text-center text-xs text-slate-500">
+              No active mandis with price data found for {selectedCropName} right now.
+            </div>
+          )
+        ) : forecastLoading && forecastPredictions.length === 0 ? (
+          <div className="p-5 space-y-3 animate-pulse">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div key={`fc-skel-${idx}`} className="flex items-center justify-between gap-4">
+                <div className="h-3.5 w-28 bg-slate-200 rounded" />
+                <div className="h-3.5 w-24 bg-slate-200 rounded" />
+                <div className="h-3.5 w-20 bg-slate-100 rounded" />
+              </div>
+            ))}
+          </div>
+        ) : forecastPredictions.length === 0 ? (
+          <div className="py-8 px-6 text-center space-y-1.5">
+            <p className="text-sm font-semibold text-slate-800">
+              {forecastMessage || 'No historical aggregated price data found.'}
+            </p>
+            <p className="text-xs text-slate-500">
+              {forecastStatus === 'no_data'
+                ? 'Try selecting another mandi or check back once more daily market quotes are recorded.'
+                : forecastStatus === 'stale_history'
+                  ? 'Recent market prices for this mandi are outdated. Select another mandi to view an active forecast.'
+                  : `No ${forecastDays}-day forecast is available for ${selectedCropName} right now.`}
+            </p>
+          </div>
+        ) : (
+          <>
+            {(forecastData?.advisory_eligible === false ||
+              forecastData?.advisory_recommendation === 'suppress') && (
+              <div className="px-5 py-2.5 bg-amber-50/90 border-b border-amber-200 flex items-center gap-2 text-xs text-amber-900">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  Low-confidence forecast — shown for reference only. Confirm with local mandi rates before selling.
+                </span>
+              </div>
+            )}
+
+            {/* Forecast Summary Strip */}
+            {forecastSummary && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#eef4ee] border-b border-[#eef4ee] bg-[#fafcfa]">
+                <div className="px-5 py-3.5">
+                  <span className="text-[11px] font-medium text-slate-500 block">
+                    Latest Actual Modal
+                  </span>
+                  <p className="text-sm font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {forecastBaseModal > 0
+                      ? `₹${formatForecastPrice(forecastBaseModal)} / ${forecastUnitLabel}`
+                      : '—'}
+                  </p>
+                  <span className="text-[11px] text-slate-500">
+                    {forecastData?.latest_market_date
+                      ? formatMandiMarketDate(forecastData.latest_market_date)
+                      : activeForecastMandi?.mandi_name || 'Current quote'}
+                  </span>
+                </div>
+
+                <div className="px-5 py-3.5">
+                  <span className="text-[11px] font-medium text-slate-500 block">
+                    {forecastSummary.isFlat
+                      ? `Projected (${forecastDays}d flat)`
+                      : `Projected Range (${forecastDays}d)`}
+                  </span>
+                  <p className="text-sm font-bold text-[#113e2e] mt-0.5 tabular-nums">
+                    {forecastSummary.isFlat
+                      ? `₹${formatForecastPrice(forecastSummary.firstP)} / ${forecastUnitLabel}`
+                      : `₹${formatForecastPrice(forecastSummary.minP)} – ₹${formatForecastPrice(
+                          forecastSummary.maxP
+                        )}`}
+                  </p>
+                  {forecastSummary.delta !== null && forecastSummary.deltaPct !== null ? (
+                    <span
+                      className={`text-[11px] font-semibold tabular-nums ${
+                        forecastSummary.delta > 0.005
+                          ? 'text-[#175638]'
+                          : forecastSummary.delta < -0.005
+                            ? 'text-red-700'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {forecastSummary.delta > 0 ? '+' : forecastSummary.delta < 0 ? '-' : ''}₹
+                      {formatForecastPrice(Math.abs(forecastSummary.delta))} (
+                      {forecastSummary.deltaPct > 0 ? '+' : ''}
+                      {forecastSummary.deltaPct.toFixed(2)}%) vs latest
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      {forecastSummary.isFlat ? 'Steady expected rate' : `Avg ₹${formatForecastPrice(forecastSummary.avgP)}`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="px-5 py-3.5">
+                  <span className="text-[11px] font-medium text-slate-500 block">Confidence</span>
+                  {(() => {
+                    const conf = formatConfidenceDisplay(
+                      forecastData?.confidence ?? forecastPredictions[0]?.confidence
+                    );
+                    return (
+                      <p className={`text-sm font-bold mt-0.5 ${conf?.tone || 'text-slate-900'}`}>
+                        {conf ? conf.label : 'Standard'}
+                      </p>
+                    );
+                  })()}
+                  <span className="text-[11px] text-slate-500">
+                    {forecastData?.advisory_eligible === false
+                      ? 'Reference only'
+                      : forecastData?.advisory_recommendation === 'present'
+                        ? 'Eligible for advisory'
+                        : 'Aggregated trend'}
+                  </span>
+                </div>
+
+                <div className="px-5 py-3.5">
+                  <span className="text-[11px] font-medium text-slate-500 block">
+                    Model &amp; Accuracy
+                  </span>
+                  <p className="text-sm font-bold text-slate-900 mt-0.5 tabular-nums">
+                    {typeof forecastData?.wape === 'number'
+                      ? `±${forecastData.wape.toFixed(1)}% error`
+                      : forecastData?.model || '—'}
+                  </p>
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    {[
+                      typeof forecastData?.history_count === 'number'
+                        ? `${forecastData.history_count} days`
+                        : null,
+                      typeof forecastData?.mae === 'number'
+                        ? `MAE ₹${Math.round(forecastData.mae).toLocaleString('en-IN')}`
+                        : null,
+                      forecastData?.model || null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'Historical backtest'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto custom-scroll">
+              <table className="w-full text-left border-collapse min-w-[600px]">
+                <thead>
+                  <tr className="bg-[#f6faf7] text-slate-600 font-semibold text-xs border-b border-[#e5ebe7]">
+                    <th className="py-3 px-5">Forecast Date</th>
+                    <th className="py-3 px-4">Predicted Price</th>
+                    {forecastHasRange && <th className="py-3 px-4">Expected Range</th>}
+                    <th className="py-3 px-4">vs Latest Actual</th>
+                    {forecastHasConfidence && (
+                      <th className="py-3 px-5 text-right">Confidence</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody
+                  className={`divide-y divide-[#eef4ee] text-sm text-slate-700 transition-opacity ${
+                    forecastLoading ? 'opacity-60' : ''
+                  }`}
+                >
+                  {forecastPredictions.map((pred, idx) => {
+                    const hasDelta = forecastBaseModal > 0;
+                    const delta = hasDelta ? pred.predicted_price - forecastBaseModal : 0;
+                    const deltaPct = hasDelta ? (delta / forecastBaseModal) * 100 : 0;
+                    const isUp = hasDelta && delta > 0.005;
+                    const isDown = hasDelta && delta < -0.005;
+                    const hasLower =
+                      typeof pred.lower_bound === 'number' && Number.isFinite(pred.lower_bound);
+                    const hasUpper =
+                      typeof pred.upper_bound === 'number' && Number.isFinite(pred.upper_bound);
+                    const confInfo = formatConfidenceDisplay(pred.confidence);
+
+                    return (
+                      <tr
+                        key={`fc-row-${pred.date}-${idx}`}
+                        className="hover:bg-[#f9fcf9] transition"
+                      >
+                        <td className="py-3 px-5 text-xs font-medium text-slate-700 tabular-nums whitespace-nowrap">
+                          <span>{formatMandiMarketDate(pred.date)}</span>
+                          {typeof pred.forecast_step === 'number' && (
+                            <span className="ml-2 text-[11px] text-slate-400">
+                              Day {pred.forecast_step}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-bold text-[#113e2e] tabular-nums whitespace-nowrap">
+                          ₹{formatForecastPrice(pred.predicted_price)}/{forecastUnitLabel}
+                        </td>
+                        {forecastHasRange && (
+                          <td className="py-3 px-4 text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                            {hasLower && hasUpper
+                              ? `₹${formatForecastPrice(pred.lower_bound!)} – ₹${formatForecastPrice(
+                                  pred.upper_bound!
+                                )}`
+                              : hasLower
+                                ? `From ₹${formatForecastPrice(pred.lower_bound!)}`
+                                : hasUpper
+                                  ? `Up to ₹${formatForecastPrice(pred.upper_bound!)}`
+                                  : '—'}
+                          </td>
+                        )}
+                        <td className="py-3 px-4 text-xs font-semibold tabular-nums whitespace-nowrap">
+                          {hasDelta ? (
+                            <span
+                              className={`inline-flex items-center gap-1 ${
+                                isUp ? 'text-[#175638]' : isDown ? 'text-red-700' : 'text-slate-500'
+                              }`}
+                            >
+                              {isUp ? (
+                                <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                              ) : isDown ? (
+                                <ArrowDownRight className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Minus className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>
+                                {delta > 0 ? '+' : delta < 0 ? '-' : ''}₹
+                                {formatForecastPrice(Math.abs(delta))} (
+                                {deltaPct > 0 ? '+' : ''}
+                                {deltaPct.toFixed(2)}%)
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        {forecastHasConfidence && (
+                          <td className="py-3 px-5 text-right text-xs font-semibold whitespace-nowrap">
+                            {confInfo ? (
+                              <span className={confInfo.tone}>{confInfo.label}</span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {forecastData && (forecastData.source_record_count || forecastData.evaluation_points) && (
+              <div className="px-5 py-2.5 border-t border-[#eef4ee] bg-[#fafcfa] text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {forecastData.crop_name && forecastData.mandi_name
+                    ? `${forecastData.crop_name} at ${forecastData.mandi_name}`
+                    : ''}
+                  {forecastData.source_record_count
+                    ? ` · Based on ${forecastData.source_record_count.toLocaleString('en-IN')} market records`
+                    : ''}
+                </span>
+                {typeof forecastData.evaluation_points === 'number' &&
+                  typeof forecastData.validation_origins === 'number' && (
+                    <span className="tabular-nums">
+                      Validated on {forecastData.evaluation_points} points across{' '}
+                      {forecastData.validation_origins} origins
+                    </span>
+                  )}
+              </div>
+            )}
+          </>
+        )}
       </section>
 
       {/* AI Selling Guidance Card */}

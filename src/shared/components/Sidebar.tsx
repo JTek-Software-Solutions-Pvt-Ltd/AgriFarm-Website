@@ -115,13 +115,13 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 bg-black/40 backdrop-blur-xs z-40 lg:hidden"
+          className="fixed inset-x-0 top-16 bottom-0 bg-black/40 backdrop-blur-xs z-30 lg:hidden"
         />
       )}
 
       <aside
         aria-label="Sidebar navigation"
-        className={`fixed lg:sticky top-14 left-0 bottom-0 z-40 w-60 lg:w-56 xl:w-60 bg-[#f3f6f1] border-r border-[#e1e8de] lg:border-none px-2.5 py-3.5 flex flex-col justify-between overflow-y-auto transition-transform duration-300 lg:translate-x-0 ${
+        className={`fixed lg:sticky top-16 lg:top-20 lg:self-start lg:max-h-[calc(100vh-5rem)] left-0 bottom-0 lg:bottom-auto z-30 w-60 lg:w-56 xl:w-60 bg-[#f3f6f1] border-r border-[#e1e8de] lg:border-none px-2.5 py-3.5 flex flex-col justify-between overflow-y-auto transition-transform duration-300 lg:translate-x-0 shrink-0 ${
           mobileMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'
         }`}
       >

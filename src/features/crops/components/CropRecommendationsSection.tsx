@@ -28,7 +28,10 @@ import {
   sanitizeFarmHoldingInput,
 } from '../../../shared/utils/dateTime';
 
-const SEASON_OPTIONS = ['', 'Kharif', 'Rabi', 'Zaid', 'Summer', 'Perennial'] as const;
+import {
+  CROP_SEASON_OPTIONS,
+  formatCropSeasonLabel,
+} from '../../../shared/data/seasons';
 const SOIL_OPTIONS = [
   'Alluvial',
   'Black Cotton',
@@ -481,11 +484,32 @@ export const CropRecommendationsSection: React.FC<CropRecommendationsSectionProp
                   onChange={(e) => updateDraftField('season', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-[#d5e7db] bg-white focus:border-[#113e2e] focus:outline-none text-xs font-medium text-slate-900 cursor-pointer"
                 >
-                  {SEASON_OPTIONS.map((opt) => (
-                    <option key={opt || 'auto'} value={opt}>
-                      {opt || 'Auto-detect from date & crop'}
-                    </option>
-                  ))}
+                  <option value="">Auto-detect from date &amp; crop</option>
+                  {draft.season &&
+                    !CROP_SEASON_OPTIONS.some(
+                      (s) => s.name.toLowerCase() === draft.season.trim().toLowerCase()
+                    ) && <option value={draft.season}>{draft.season}</option>}
+                  <optgroup label="Major Seasons">
+                    {CROP_SEASON_OPTIONS.filter((opt) => opt.group === 'major').map((opt) => (
+                      <option key={opt.value} value={opt.name}>
+                        {formatCropSeasonLabel(opt)}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="General">
+                    {CROP_SEASON_OPTIONS.filter((opt) => opt.group === 'general').map((opt) => (
+                      <option key={opt.value} value={opt.name}>
+                        {formatCropSeasonLabel(opt)}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Regional">
+                    {CROP_SEASON_OPTIONS.filter((opt) => opt.group === 'regional').map((opt) => (
+                      <option key={opt.value} value={opt.name}>
+                        {formatCropSeasonLabel(opt)}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
 

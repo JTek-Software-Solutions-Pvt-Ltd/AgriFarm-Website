@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { CROP_SEASON_OPTIONS } from '../../../shared/data/seasons';
+
 export const FARMING_TYPE_OPTIONS = [
   'Conventional',
   'Organic',
@@ -47,10 +49,7 @@ export const WATER_SOURCE_OPTIONS = [
   'Tank / Pond',
 ] as const;
 
-export const SEASON_OPTIONS = [
-  'kharif',
-  'rabi',
-] as const;
+export const SEASON_OPTIONS = CROP_SEASON_OPTIONS.map((opt) => opt.value);
 
 export const CROP_CATEGORY_OPTIONS = [
   'Food Grain',

@@ -46,6 +46,10 @@ import { DostAiModal, WelcomePopupModal } from '../../features/ai-assistant';
 import { ScanCropModal } from '../../features/crop-doctor';
 import { CustomTaskModal } from '../../features/crops';
 import { ReportOutbreakModal } from '../../features/diseases';
+import {
+  fetchUnreadNotificationCount,
+  selectUnreadNotificationMeta,
+} from '../../features/notifications';
 
 interface MainLayoutProps {
   children: React.ReactNode;
@@ -148,6 +152,12 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
   } = useAppSelector(selectFarmsUi);
   const activeTab = useAppSelector((state) => state.ui.activeTab);
   const mobileMenuOpen = useAppSelector((state) => state.ui.mobileMenuOpen);
+  const {
+    unreadCount: serverUnreadCount,
+    unreadCountLoaded,
+    unreadCountLoading,
+    unreadCountError,
+  } = useAppSelector(selectUnreadNotificationMeta);
 
   useEffect(() => {
     if (!cropsLoaded && !cropsLoading && !cropsError) {
@@ -184,6 +194,23 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
     farmingDetailsError,
   ]);
 
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      !unreadCountLoaded &&
+      !unreadCountLoading &&
+      !unreadCountError
+    ) {
+      dispatch(fetchUnreadNotificationCount());
+    }
+  }, [
+    dispatch,
+    isAuthenticated,
+    unreadCountLoaded,
+    unreadCountLoading,
+    unreadCountError,
+  ]);
+
   const handleSetActiveTab = useCallback(
     (tab: ActiveTab) => {
       const normalized = normalizeActiveTab(tab) || 'home';
@@ -206,10 +233,19 @@ export const MainLayout: React.FC<MainLayoutProps> = memo(({ children }) => {
   const { warnings: imdWarnings } = useAppSelector(selectWeatherImdUi);
 
   const unreadCount = useMemo(() => {
+    if (isAuthenticated && unreadCountLoaded) {
+      return serverUnreadCount;
+    }
     const imdCount = getActiveImdWarningEntries(imdWarnings).length;
     const advCount = advisory?.advisory?.weather_alerts?.length ?? 0;
     return imdCount + advCount;
-  }, [advisory?.advisory?.weather_alerts?.length, imdWarnings]);
+  }, [
+    advisory?.advisory?.weather_alerts?.length,
+    imdWarnings,
+    isAuthenticated,
+    serverUnreadCount,
+    unreadCountLoaded,
+  ]);
 
   return (
     <div className="min-h-screen flex flex-col font-sans bg-[#F3F6F1] text-[#1A2821] selection:bg-[#2F855A] selection:text-white antialiased">

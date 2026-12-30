@@ -49,9 +49,18 @@ export const CROP_RECOMMEND_API_PATH = '/ai/api/v1/crops/recommend';
 export const VOICE_WS_PATH = '/ai/api/v1/voice/ws';
 export const NEAREST_MANDIS_API_PATH = '/api/cropPrice/nearest-mandis';
 export const CROP_PRICE_COMPARE_API_PATH = '/api/cropPrice/compare';
+export const MARKET_FORECAST_PREDICT_API_PATH = '/ai/api/v1/market/forecast/predict-aggregated';
+export const MARKET_FORECAST_PREDICT_PROXY_PATH = '/api/market-forecast/predict-aggregated';
 export const LOCATION_STATE_LIST_PATH = '/api/location/stateList';
 export const LOCATION_DISTRICT_LIST_PATH = '/api/location/districtList';
 export const LOCATION_VILLAGE_LIST_PATH = '/api/location/villageList';
+export const NOTIFICATIONS_LIST_API_PATH = '/api/notifications/list';
+export const NOTIFICATIONS_UNREAD_COUNT_API_PATH = '/api/notifications/unread-count';
+export const NOTIFICATION_READ_API_PATH = (id: string | number) =>
+  `/api/notifications/${encodeURIComponent(String(id))}/read`;
+export const NOTIFICATIONS_READ_ALL_API_PATH = '/api/notifications/read-all';
+export const NOTIFICATION_DISMISS_API_PATH = (id: string | number) =>
+  `/api/notifications/${encodeURIComponent(String(id))}/dismiss`;
 export const VOICE_WS_BACKEND_URL = `wss://apim-kisandost-dev.azure-api.net${VOICE_WS_PATH}`;
 
 /**

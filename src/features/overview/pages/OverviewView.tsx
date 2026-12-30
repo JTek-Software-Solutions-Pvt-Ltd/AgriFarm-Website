@@ -874,6 +874,7 @@ export const OverviewView: React.FC<OverviewViewProps> = memo(({
     () =>
       buildDefaultCropRecommendInput({
         userId: resolvedAuthUserId,
+        farmId: primaryRecommendPlot?.farm_id ?? null,
         locationLabel: location.label,
         state: defaultState,
         district: defaultDistrict,

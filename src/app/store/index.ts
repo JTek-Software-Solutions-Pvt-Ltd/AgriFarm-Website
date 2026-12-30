@@ -8,6 +8,7 @@ import authReducer from '../../features/auth/store/authSlice';
 import uiReducer from './uiSlice';
 import weatherReducer from '../../features/weather/store/weatherSlice';
 import cropCalendarReducer from '../../features/crops/store/cropCalendarSlice';
+import notificationsReducer from '../../features/notifications/store/notificationsSlice';
 
 export const store = configureStore({
   reducer: {
@@ -15,6 +16,7 @@ export const store = configureStore({
     ui: uiReducer,
     weather: weatherReducer,
     cropCalendar: cropCalendarReducer,
+    notifications: notificationsReducer,
   },
 });
 

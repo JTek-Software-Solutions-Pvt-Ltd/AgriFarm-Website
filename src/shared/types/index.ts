@@ -170,6 +170,51 @@ export interface CropPriceCompareResponse {
   statusCode?: number;
 }
 
+export interface MarketForecastRequest {
+  crop_id: number;
+  mandi_id: number;
+  forecast_days: number;
+}
+
+export interface MarketForecastPrediction {
+  date: string;
+  forecast_step?: number | null;
+  predicted_price: number;
+  lower_bound?: number | null;
+  upper_bound?: number | null;
+  confidence?: string | number | null;
+  advisory_recommendation?: string | null;
+  advisory_eligible?: boolean | null;
+}
+
+export interface MarketForecastResponse {
+  status: string;
+  message: string;
+  predictions: MarketForecastPrediction[];
+  crop_id?: number | null;
+  crop_name?: string | null;
+  mandi_id?: number | null;
+  mandi_name?: string | null;
+  price_unit?: string | null;
+  forecast_days?: number | null;
+  forecast_type?: string | null;
+  aggregation_method?: string | null;
+  latest_actual_modal_price?: number | null;
+  latest_market_date?: string | null;
+  history_count?: number | null;
+  source_record_count?: number | null;
+  model?: string | null;
+  mae?: number | null;
+  rmse?: number | null;
+  smape?: number | null;
+  wape?: number | null;
+  evaluation_points?: number | null;
+  validation_origins?: number | null;
+  confidence?: string | number | null;
+  advisory_recommendation?: string | null;
+  advisory_eligible?: boolean | null;
+}
+
 export interface CorporateTender {
   id: string;
   company: string;
@@ -453,6 +498,37 @@ export interface NotificationItem {
   actionPath?: string;
   actionLabel?: string;
   sparkline?: boolean;
+}
+
+export interface ApiNotificationRecord {
+  id: string;
+  notification_type: string;
+  category: string;
+  priority: string;
+  title: string;
+  message: string;
+  action_url?: string | null;
+  metadata?: Record<string, unknown> | null;
+  is_read: boolean;
+  read_at?: string | null;
+  created_at: string;
+  expires_at?: string | null;
+}
+
+export interface NotificationsListQuery {
+  category?: string;
+  unread?: boolean;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface NotificationsListResponse {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  notifications: ApiNotificationRecord[];
 }
 
 export interface AiChatMessage {
@@ -929,6 +1005,7 @@ export interface UpdateFarmingDetailPayload {
 
 export interface CropRecommendRequest {
   user_id: number;
+  farm_id?: number | null;
   location?: string | null;
   state?: string | null;
   district?: string | null;

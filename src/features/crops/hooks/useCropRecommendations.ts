@@ -66,6 +66,7 @@ export function useCropRecommendations({
     () =>
       JSON.stringify({
         user_id: effectiveInput.user_id ?? null,
+        farm_id: effectiveInput.farm_id ?? null,
         location: effectiveInput.location ?? '',
         state: effectiveInput.state ?? '',
         district: effectiveInput.district ?? '',
@@ -73,6 +74,7 @@ export function useCropRecommendations({
       }),
     [
       effectiveInput.district,
+      effectiveInput.farm_id,
       effectiveInput.language,
       effectiveInput.location,
       effectiveInput.state,
